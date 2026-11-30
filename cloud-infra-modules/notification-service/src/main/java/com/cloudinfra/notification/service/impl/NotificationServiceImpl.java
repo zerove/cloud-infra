@@ -327,7 +327,7 @@ public class NotificationServiceImpl implements INotificationService {
         if (!userId.equals(notification.getUserId())) {
             throw new BusinessException(ErrorCode.NO_PERMISSION, "不属于该用户, 无法标记已读");
         }
-        if (notification.getStatus() != NotificationStatus.READ) {
+        if (!NotificationStatus.READ.equals(notification.getStatus())) {
             notification.setStatus(NotificationStatus.READ);
             if (notification.getReadTime() == null) {
                 notification.setReadTime(LocalDateTime.now());
