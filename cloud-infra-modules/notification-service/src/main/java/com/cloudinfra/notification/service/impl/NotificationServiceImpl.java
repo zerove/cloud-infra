@@ -1,6 +1,10 @@
 package com.cloudinfra.notification.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.cloudinfra.common.core.domain.PageQuery;
+import com.cloudinfra.common.core.domain.PageResult;
 import static com.cloudinfra.notification.ws.NotificationWebSocketHandler.pushToUser;
 import com.cloudinfra.api.notification.enums.DispatchStatus;
 import com.cloudinfra.api.notification.enums.NotificationStatus;
@@ -10,12 +14,17 @@ import com.cloudinfra.notification.domain.NotificationLog;
 import com.cloudinfra.notification.domain.NotificationTemplate;
 import com.cloudinfra.notification.domain.ScheduledNotification;
 import com.cloudinfra.notification.domain.dto.NotificationSendRequest;
+import com.cloudinfra.notification.mapper.NotificationLogMapper;
 import com.cloudinfra.notification.mapper.NotificationMapper;
 import com.cloudinfra.notification.mapper.NotificationTemplateMapper;
 import com.cloudinfra.notification.mapper.ScheduledNotificationMapper;
 import com.cloudinfra.notification.service.INotificationService;
 import com.cloudinfra.notification.service.NotificationRouter;
 import com.cloudinfra.notification.service.NotificationQuotaService;
+import com.cloudinfra.common.core.exception.BusinessException;
+import com.cloudinfra.common.core.exception.ErrorCode;
+import org.springframework.dao.DataAccessException;
+import java.time.LocalDateTime;
 import com.cloudinfra.notification.util.TemplateProcessor;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -39,6 +48,7 @@ import java.util.stream.Collectors;
 public class NotificationServiceImpl implements INotificationService {
 
     private final NotificationMapper notificationMapper;
+    private final NotificationLogMapper logMapper;
     private final NotificationTemplateMapper templateMapper;
     private final NotificationRouter notificationRouter;
     private final ScheduledNotificationMapper scheduleMapper;
@@ -279,14 +289,12 @@ public class NotificationServiceImpl implements INotificationService {
         }
     }
 
-    @Override
-    public List<NotificationLog> getLogs(Long userId) {
-        // 1. 获取用户的所有通知 ID
-        List<Notification> notifications = notificationMapper.selectList(
-            new LambdaQueryWrapper<Notification>().eq(Notification::getUserId, userId)
-        );
-        if (notifications == null || notifications.isEmpty()) {
-            return Collections.emptyList();
+    /**
+     * 事务回滚时归还已占用的每日配额; 补偿失败不外抛, 以免掩盖真实回滚原因。
+     */
+    private void registerQuotaRefundOnRollback(Long userId) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
         }
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
@@ -303,11 +311,63 @@ public class NotificationServiceImpl implements INotificationService {
         });
     }
 
+    /**
+     * 将通知标记为已读 (幂等: 重复调用保留首次已读时间)。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void markAsRead(Long notificationId, Long userId) {
+        if (userId == null) {
+            throw new BusinessException(ErrorCode.NO_PERMISSION, "无安全上下文, 无法标记已读");
+        }
+        Notification notification = notificationMapper.selectById(notificationId);
+        if (notification == null) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND, "通知不存在: " + notificationId);
+        }
+        if (!userId.equals(notification.getUserId())) {
+            throw new BusinessException(ErrorCode.NO_PERMISSION, "不属于该用户, 无法标记已读");
+        }
+        if (notification.getStatus() != NotificationStatus.READ) {
+            notification.setStatus(NotificationStatus.READ);
+            if (notification.getReadTime() == null) {
+                notification.setReadTime(LocalDateTime.now());
+            }
+            notificationMapper.updateById(notification);
+        }
+    }
+
+    @Override
+    public PageResult<Notification> searchNotifications(String keyword, PageQuery pageQuery) {
+        PageQuery pq = pageQuery != null ? pageQuery : new PageQuery();
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<Notification> page =
+            new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(
+                pq.normalizedPageNum(), pq.normalizedPageSize());
+        LambdaQueryWrapper<Notification> wrapper = new LambdaQueryWrapper<Notification>();
+        if (keyword != null && !keyword.isBlank()) {
+            wrapper.like(Notification::getTitle, keyword).or().like(Notification::getContent, keyword);
+        }
+        wrapper.orderByDesc(Notification::getCreateTime);
+        com.baomidou.mybatisplus.core.metadata.IPage<Notification> result =
+            notificationMapper.selectPage(page, wrapper);
+        return PageResult.of(result.getRecords(), result.getTotal(), result.getCurrent(), result.getSize());
+    }
+
+    @Override
+    public List<NotificationLog> getLogs(Long userId) {
+        // 1. 获取用户的所有通知 ID
+        List<Notification> notifications = notificationMapper.selectList(
+            new LambdaQueryWrapper<Notification>().eq(Notification::getUserId, userId)
+        );
+        if (notifications == null || notifications.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Long> notificationIds = notifications.stream()
+            .map(Notification::getId)
+            .collect(Collectors.toList());
         // 2. 根据通知 ID 集合检索所有渠道日志
         return logMapper.selectList(
-            new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<NotificationLog>()
-                .in(notificationIds.isEmpty(),
-                    NotificationLog::getNotificationId, notificationIds)
+            new LambdaQueryWrapper<NotificationLog>()
+                .in(NotificationLog::getNotificationId, notificationIds)
                 .orderByDesc(NotificationLog::getCreateTime)
         );
     }

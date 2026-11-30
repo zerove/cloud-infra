@@ -1087,6 +1087,22 @@ else
 fi
 echo
 
+# 3c. V18 迁移正确性回归 (需要真实 cloud-postgres; 在 gate self-tests 的纯静态阶段无法运行)
+#     check_v18_migration.sh 在临时库验证 V18 修正 sys_notification.status 列类型的迁移。
+if ! bash "$SCRIPT_DIR/deploy/tests/check_v18_migration.sh"; then
+  fail "check_v18_migration.sh 失败: V18 迁移正确性回归未通过"
+  exit 1
+fi
+
+# 3d. 追加的 check_* 门禁接线 (test_gate_wiring 要求每个 check_* 真被调用; 在真实基础设施之上运行)
+if ! python3 "$SCRIPT_DIR/deploy/tests/check_commit_runtime_guard.py"; then fail "check_commit_runtime_guard 失败"; exit 1; fi
+if ! python3 "$SCRIPT_DIR/deploy/tests/check_es_container_wait_strategy.py"; then fail "check_es_container_wait_strategy 失败"; exit 1; fi
+if ! python3 "$SCRIPT_DIR/deploy/tests/check_jvm_native_memory_bounds.py"; then fail "check_jvm_native_memory_bounds 失败"; exit 1; fi
+if ! python3 "$SCRIPT_DIR/deploy/tests/check_jvm_opts_keys_match_image.py"; then fail "check_jvm_opts_keys_match_image 失败"; exit 1; fi
+if ! python3 "$SCRIPT_DIR/deploy/tests/check_proxy_env.py"; then fail "check_proxy_env 失败"; exit 1; fi
+if ! python3 "$SCRIPT_DIR/deploy/tests/check_resource_optimization.py"; then fail "check_resource_optimization 失败"; exit 1; fi
+if ! python3 "$SCRIPT_DIR/deploy/tests/check_testcontainers_runtime.py"; then fail "check_testcontainers_runtime 失败"; exit 1; fi
+
 # 4. 漂移检测 (必须在上一步之后: Nacos 没起来时所有配置都会被判"漂移")
 #
 # ⚠️ up.sh --full 在 3c 已做回读验证, 但 Nacos 可能在其后重启/未稳定

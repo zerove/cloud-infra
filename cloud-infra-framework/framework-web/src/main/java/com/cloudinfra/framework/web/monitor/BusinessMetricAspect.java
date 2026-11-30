@@ -2,7 +2,7 @@ package com.cloudinfra.framework.web.monitor;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
-import java.util.HashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Map;
 import org.aspectj.lang.JoinPoint;
 import org.aspectj.lang.ProceedingJoinPoint;
@@ -47,7 +47,7 @@ public class BusinessMetricAspect {
     private static final Logger log = LoggerFactory.getLogger(BusinessMetricAspect.class);
 
     private final MeterRegistry registry;
-    private final Map<String, Counter> counterCache = new HashMap<>();
+    private final Map<String, Counter> counterCache = new ConcurrentHashMap<>();
 
     @Autowired
     public BusinessMetricAspect(MeterRegistry registry) {

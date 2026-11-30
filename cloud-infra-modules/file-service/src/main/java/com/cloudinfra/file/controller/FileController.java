@@ -13,7 +13,6 @@ import com.cloudinfra.file.service.FilePermissionService;
 import com.cloudinfra.file.util.FileValidator;
 import io.minio.GetPresignedObjectUrlArgs;
 import io.minio.http.Method;
-import io.minio.MinioClient;
 import io.minio.errors.ErrorResponseException;
 import io.minio.errors.InsufficientDataException;
 import io.minio.errors.InternalException;
@@ -39,6 +38,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
@@ -64,7 +64,7 @@ public class FileController {
     private final IFileService fileService;
     private final FileValidator fileValidator;
     private final FilePermissionService permissionService;
-    private final MinioClient minioClient;
+    private final FileStorageUrlService fileStorageUrlService;
 
     /**
      * 申请上传预签名 URL (前端直传 MinIO, 不经过 file-service 中转)
@@ -98,13 +98,7 @@ public class FileController {
 
         // 5 分钟过期
         int expirySeconds = 300;
-        String uploadUrl = minioClient.getPresignedObjectUrl(
-            GetPresignedObjectUrlArgs.builder()
-                .method(Method.PUT)
-                .bucket("cloud-infra-files")
-                .object(objectKey)
-                .expiry(expirySeconds, TimeUnit.SECONDS)
-                .build());
+        String uploadUrl = fileStorageUrlService.presignPut(objectKey, expirySeconds);
 
         Map<String, String> result = new HashMap<>();
         result.put("objectKey", objectKey);
@@ -136,13 +130,7 @@ public class FileController {
 
         // 10 分钟过期
         int expirySeconds = 600;
-        String downloadUrl = minioClient.getPresignedObjectUrl(
-            GetPresignedObjectUrlArgs.builder()
-                .method(Method.GET)
-                .bucket("cloud-infra-files")
-                .object(objectKey)
-                .expiry(expirySeconds, TimeUnit.SECONDS)
-                .build());
+        String downloadUrl = fileStorageUrlService.presignGet(objectKey, expirySeconds);
 
         Map<String, String> result = new HashMap<>();
         result.put("fileId", String.valueOf(fileId));
@@ -195,14 +183,8 @@ public class FileController {
         int partExpiry = 300;
         Map<String, String> partUrls = new HashMap<>();
         for (int i = 1; i <= partCount; i++) {
-            String partUrl = minioClient.getPresignedObjectUrl(
-                GetPresignedObjectUrlArgs.builder()
-                    .method(Method.PUT)
-                    .bucket("cloud-infra-files")
-                    // S3 multipart URL 格式: objectKey + ?partNumber=N&uploadId=XXX
-                    .object(objectKey)
-                    .expiry(partExpiry, TimeUnit.SECONDS)
-                    .build());
+            // S3 multipart URL 格式: objectKey + ?partNumber=N&uploadId=XXX
+            String partUrl = fileStorageUrlService.presignPut(objectKey, partExpiry);
             partUrls.put("part" + i, partUrl);
         }
 
@@ -350,7 +332,7 @@ public class FileController {
             if (!permissionService.hasAccess(userId, fileId, "READ")) {
                 return Result.fail(403, "无权限查看版本历史");
             }
-            List<com.cloudinfra.file.domain.FileVersion> domainVersions = fileService.getVersionHistory(fileId);
+            List<com.cloudinfra.file.domain.FileVersion> domainVersions = fileService.getVersionHistory(fileId, 1, Integer.MAX_VALUE);
             List<FileVersion> dtoVersions = domainVersions.stream()
                 .map(v -> {
                     FileVersion dto = new FileVersion();

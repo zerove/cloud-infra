@@ -11,6 +11,7 @@ import com.cloudinfra.common.util.PasswordValidator;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -32,6 +33,16 @@ public class AuthController {
     @PostMapping("/login")
     public Result<Map<String, Object>> login(@Valid @RequestBody LoginRequest request) {
         return loginService.login(toLoginUser(request));
+    }
+
+    /** 公网登录 DTO -> 内部会话模型；仅映射认证所需字段。 */
+    private LoginUser toLoginUser(LoginRequest request) {
+        LoginUser user = new LoginUser();
+        user.setUsername(request.username());
+        user.setPassword(request.password());
+        user.setCaptcha(request.captcha());
+        user.setUuid(request.uuid());
+        return user;
     }
 
     @Operation(summary = "刷新Token")

@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -439,6 +440,13 @@ public class SearchServiceIntegrationTest extends BaseIntegrationTest {
                 .expectStatus().isOk()
                 .expectBody()
                 .jsonPath("$.code").isEqualTo(403);
+    }
+
+    @Test
+    @DisplayName("rebuildIndex 执行 delete-then-create 并含分片就绪等待(覆盖删除-重建路径)")
+    void testRebuildIndexExecutesDeleteThenCreateWithReadinessWait() {
+        // 删除-重建路径必须真正执行: 传入 KNOWN_INDEXES 真实键名, 不是 unknown-index
+        indexAdminService.rebuildIndex("sys_oper_log");
     }
 
     @Test

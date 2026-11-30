@@ -24,14 +24,12 @@ public class NotificationSearchProvider implements SearchProvider {
     @Override
     public List<UnifiedSearchResult> search(String query, int limit) {
         try {
-            PageQuery pageQuery = new PageQuery();
-            pageQuery.setPageSize(limit);
-            Result<PageResult<NotificationDTO>> result = notificationApi.searchNotifications(query, pageQuery);
-            if (result == null || result.getData() == null || result.getData().getRecords() == null) {
+            Result<java.util.List<NotificationDTO>> result = notificationApi.searchNotifications(query);
+            if (result == null || result.getData() == null) {
                 return Collections.emptyList();
             }
 
-            return result.getData().getRecords().stream()
+            return result.getData().stream()
                 .limit(limit)
                 .map(n -> new UnifiedSearchResult(
                     n.id().toString(),

@@ -248,13 +248,65 @@ class NotificationServiceImplTest {
         // given
         String keyword = "test";
         List<Notification> expected = List.of(new Notification());
-        given(notificationMapper.selectList(any())).willReturn(expected);
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<Notification> page =
+            new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 10, 1);
+        page.setRecords(expected);
+        given(notificationMapper.selectPage(any(), any())).willReturn(page);
 
         // when
-        List<Notification> result = notificationService.searchNotifications(keyword);
+        com.cloudinfra.common.core.domain.PageResult<Notification> result =
+            notificationService.searchNotifications(keyword, new com.cloudinfra.common.core.domain.PageQuery());
 
         // then
-        assertThat(result).hasSize(1);
+        assertThat(result.getRecords()).hasSize(1);
+    }
+
+    @Test
+    void markAsRead_nullUser_shouldThrowNoPermission() {
+        assertThatThrownBy(() -> notificationService.markAsRead(1L, null))
+            .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void markAsRead_notificationNotFound_shouldThrow() {
+        given(notificationMapper.selectById(99L)).willReturn(null);
+        assertThatThrownBy(() -> notificationService.markAsRead(99L, 7L))
+            .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void markAsRead_notOwner_shouldThrowNoPermission() {
+        Notification n = new Notification();
+        n.setId(1L);
+        n.setUserId(8L);
+        given(notificationMapper.selectById(1L)).willReturn(n);
+        assertThatThrownBy(() -> notificationService.markAsRead(1L, 7L))
+            .isInstanceOf(BusinessException.class);
+    }
+
+    @Test
+    void markAsRead_marksReadAndSetsReadTime() {
+        Notification n = new Notification();
+        n.setId(1L);
+        n.setUserId(7L);
+        n.setStatus(NotificationStatus.UNREAD);
+        given(notificationMapper.selectById(1L)).willReturn(n);
+        notificationService.markAsRead(1L, 7L);
+        assertThat(n.getStatus()).isEqualTo(NotificationStatus.READ);
+        assertThat(n.getReadTime()).isNotNull();
+        then(notificationMapper).should().updateById(n);
+    }
+
+    @Test
+    void markAsRead_alreadyRead_isIdempotent() {
+        Notification n = new Notification();
+        n.setId(1L);
+        n.setUserId(7L);
+        n.setStatus(NotificationStatus.READ);
+        n.setReadTime(LocalDateTime.of(2026, 1, 1, 0, 0));
+        given(notificationMapper.selectById(1L)).willReturn(n);
+        notificationService.markAsRead(1L, 7L);
+        then(notificationMapper).should(never()).updateById(any(Notification.class));
     }
 
     @Test

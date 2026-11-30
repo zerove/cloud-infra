@@ -8,6 +8,7 @@ import com.cloudinfra.api.notification.dto.NotificationRequest;
 import com.cloudinfra.api.notification.dto.NotificationResponse;
 import com.cloudinfra.api.notification.enums.NotificationStatus;
 import com.cloudinfra.api.notification.enums.NotificationType;
+import com.cloudinfra.common.core.domain.PageQuery;
 import com.cloudinfra.common.core.domain.Result;
 import com.cloudinfra.common.util.SecurityUtils;
 import com.cloudinfra.notification.domain.Notification;
@@ -34,10 +35,47 @@ import java.util.stream.Collectors;
 @Tag(name = "通知管理")
 @RestController
 @RequestMapping("/notification")
-@RequiredArgsConstructor
 public class NotificationController implements NotificationApi {
 
     private final INotificationService notificationService;
+    private final com.cloudinfra.notification.service.NotificationQuotaService quotaService;
+    private final com.cloudinfra.notification.service.UserNotificationPreferenceService preferenceService;
+
+    public NotificationController(INotificationService notificationService,
+                                  com.cloudinfra.notification.service.NotificationQuotaService quotaService,
+                                  com.cloudinfra.notification.service.UserNotificationPreferenceService preferenceService) {
+        this.notificationService = notificationService;
+        this.quotaService = quotaService;
+        this.preferenceService = preferenceService;
+    }
+
+    /** 查询当前用户通知偏好。 */
+    @Operation(summary = "查询当前用户通知偏好")
+    @PreAuthorize("@ss.hasPermi('notification:history')")
+    @GetMapping("/preferences")
+    public Result<java.util.List<?>> getPreferences() {
+        Long userId = com.cloudinfra.common.util.SecurityUtils.getUserId();
+        return Result.success(preferenceService.listByUserId(userId));
+    }
+
+    /** 保存当前用户通知偏好。 */
+    @Operation(summary = "保存当前用户通知偏好")
+    @PreAuthorize("@ss.hasPermi('notification:history')")
+    @PutMapping("/preferences")
+    public Result<java.util.List<?>> savePreferences(
+            @RequestBody java.util.List<com.cloudinfra.notification.domain.dto.NotificationPreferenceRequest> requests) {
+        Long userId = com.cloudinfra.common.util.SecurityUtils.getUserId();
+        return Result.success(preferenceService.saveForUser(userId, requests));
+    }
+
+    /** 查询当前用户通知配额。 */
+    @Operation(summary = "查询当前用户通知配额")
+    @PreAuthorize("@ss.hasPermi('notification:history')")
+    @GetMapping("/quota")
+    public Result<com.cloudinfra.notification.service.NotificationQuotaService.QuotaStatus> getQuota() {
+        Long userId = com.cloudinfra.common.util.SecurityUtils.getUserId();
+        return Result.success(quotaService.getQuotaStatus(userId));
+    }
 
     @Override
     @Operation(summary = "发送通知")
@@ -97,8 +135,21 @@ public class NotificationController implements NotificationApi {
     @PreAuthorize("@ss.hasPermi('notification:read')")
     @PutMapping("/read/{id}")
     public Result<Void> markAsRead(@PathVariable("id") Long id) {
-        // 暂未在 Service 实现
-        return Result.success();
+        Long userId = com.cloudinfra.common.util.SecurityUtils.getUserId();
+        try {
+            notificationService.markAsRead(id, userId);
+            return Result.success();
+        } catch (com.cloudinfra.common.core.exception.BusinessException e) {
+            Integer code = e.getCode();
+            if (code != null && code == com.cloudinfra.common.core.exception.ErrorCode.NO_PERMISSION.getCode()) {
+                return Result.fail(403, e.getMessage());
+            }
+            if (code != null && code == com.cloudinfra.common.core.exception.ErrorCode.RESOURCE_NOT_FOUND.getCode()) {
+                return Result.fail(404, e.getMessage());
+            }
+            // 未预期错误码: 原样上抛给全局处理器, 不吞掉
+            throw e;
+        }
     }
 
     @Override
@@ -106,7 +157,7 @@ public class NotificationController implements NotificationApi {
     @PreAuthorize("@ss.hasPermi('notification:search')")
     @GetMapping("/search")
     public Result<List<NotificationDTO>> searchNotifications(@RequestParam String keyword) {
-        List<Notification> notifications = notificationService.searchNotifications(keyword);
+        List<Notification> notifications = notificationService.searchNotifications(keyword, new PageQuery()).getRecords();
         return Result.success(notifications.stream()
                 .map(this::mapToDTO)
                 .collect(Collectors.toList()));

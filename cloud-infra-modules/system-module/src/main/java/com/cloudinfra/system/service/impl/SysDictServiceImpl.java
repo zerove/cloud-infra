@@ -27,6 +27,17 @@ public class SysDictServiceImpl implements ISysDictService {
     private static final String CACHE_KEY_PREFIX = "sys:dict:";
 
     @Override
+    public String selectDictLabel(String dictType, String dictValue) {
+        SysDictData data = dictDataMapper.selectOne(
+            new LambdaQueryWrapper<SysDictData>()
+                .eq(SysDictData::getDictType, dictType)
+                .eq(SysDictData::getDictValue, dictValue)
+                .last("LIMIT 1")
+        );
+        return data == null ? null : data.getDictLabel();
+    }
+
+    @Override
     public List<SysDictType> selectDictTypeList() {
         return dictTypeMapper.selectList(null);
     }

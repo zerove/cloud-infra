@@ -21,6 +21,6 @@ public class NotificationPushGateway {
 
     /** 推送失败只记录, 不影响调用方主流程 —— 与原静态调用的语义保持一致。 */
     public void pushToUser(Long userId, Object payload) {
-        handler.push(userId, payload);
+        NotificationWebSocketHandler.pushToUser(userId, payload);
     }
 }

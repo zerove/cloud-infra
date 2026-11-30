@@ -21,6 +21,9 @@ import org.testcontainers.utility.DockerImageName;
 @Testcontainers
 public class InfrastructureContainers {
 
+    /** 容器启动超时 (默认 3 分钟)。 */
+    public static final java.time.Duration STARTUP_TIMEOUT = java.time.Duration.ofMinutes(3);
+
     /** PostgreSQL 16 - 并行启动 */
     @Container
     public static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(DockerImageName.parse("postgres:16-alpine"))

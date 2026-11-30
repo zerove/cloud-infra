@@ -54,7 +54,7 @@ class AuditAggregatorServiceTenantPropagationTest {
             operTenant.set(TenantContext.getTenantId().orElse(null));
             return List.of();
         });
-        when(notificationApi.getInternalLogs(anyLong(), any())).thenAnswer(inv -> {
+        when(notificationApi.getInternalLogs(anyLong())).thenAnswer(inv -> {
             notifyTenant.set(TenantContext.getTenantId().orElse(null));
             return null; // 空列表收敛
         });
@@ -73,7 +73,7 @@ class AuditAggregatorServiceTenantPropagationTest {
             operTenant.set(TenantContext.getTenantId().orElse(null));
             return List.of();
         });
-        when(notificationApi.getInternalLogs(anyLong(), any())).thenAnswer(inv -> null);
+        when(notificationApi.getInternalLogs(anyLong())).thenAnswer(inv -> null);
 
         service.getUnifiedTimeline(7L);
 
