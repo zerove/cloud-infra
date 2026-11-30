@@ -1,7 +1,5 @@
 package com.cloudinfra.notification.service;
 
-import com.cloudinfra.api.notification.enums.NotificationStatus;
-import com.cloudinfra.api.notification.enums.NotificationType;
 import com.cloudinfra.common.core.domain.PageQuery;
 import com.cloudinfra.common.core.domain.PageResult;
 import com.cloudinfra.notification.domain.Notification;

@@ -40,7 +40,7 @@ class GrpcServerLifecycleIntegrationTest {
     void containerStartsRegistersAndStopsActualServer() throws Exception {
         String name = UUID.randomUUID().toString();
         GrpcServerLifecycle lifecycle;
-        try (var context = context(Map.of("cloudinfra.grpc.in-process-server-name", name))) {
+        try (var context = context(Map.of("cloudinfra.grpc.enabled", "true", "cloudinfra.grpc.in-process-server-name", name))) {
             lifecycle = context.getBean(GrpcServerLifecycle.class);
             assertTrue(lifecycle.isRunning());
             assertEquals(1, lifecycle.getBindableServices().size());
@@ -57,7 +57,7 @@ class GrpcServerLifecycleIntegrationTest {
 
     @Test
     void networkServerCanRestartWithFreshExecutor() throws Exception {
-        try (var context = context(Map.of("cloudinfra.grpc.port", "0"))) {
+        try (var context = context(Map.of("cloudinfra.grpc.enabled", "true", "cloudinfra.grpc.port", "0"))) {
             var lifecycle = context.getBean(GrpcServerLifecycle.class);
             for (int i = 0; i < 2; i++) {
                 assertTrue(lifecycle.isRunning());
@@ -86,6 +86,7 @@ class GrpcServerLifecycleIntegrationTest {
     void emptyServiceCollectionStillAllowsLifecycle() {
         try (var context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("test", Map.of(
+                "cloudinfra.grpc.enabled", "true",
                 "cloudinfra.grpc.in-process-server-name", UUID.randomUUID().toString())));
             context.register(GrpcServerAutoConfiguration.class);
             context.refresh();
