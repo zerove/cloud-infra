@@ -132,7 +132,7 @@ env:
   - name: AUTH_JWT_CACHE_TTL
     value: "300"
   - name: JAVA_OPTS
-    value: "-XX:+UseG1GC -Xmx320m -Xms128m -XX:+UseCompactObjectHeaders -XX:+ExitOnOutOfMemoryError -XX:+UseContainerSupport"
+    value: "-XX:+UseG1GC -Xmx320m -Xms128m -XX:+UseCompactObjectHeaders -XX:+ExitOnOutOfMemoryError -XX:+UseContainerSupport -XX:MaxMetaspaceSize=256m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=96m -XX:MaxDirectMemorySize=128m"
 
 livenessProbe:
   httpGet:
@@ -199,7 +199,7 @@ configMap:
           web:
             base-path: /management
             exposure:
-              include: health,info,prometheus,metrics,env,beans,conditions,refresh
+              include: health,info,prometheus,metrics,refresh
         tracing:
           sampling:
             probability: 1.0

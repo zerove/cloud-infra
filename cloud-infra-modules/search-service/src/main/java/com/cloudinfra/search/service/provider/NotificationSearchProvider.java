@@ -1,8 +1,6 @@
 package com.cloudinfra.search.service.provider;
 
 import com.cloudinfra.api.notification.dto.NotificationDTO;
-import com.cloudinfra.common.core.domain.PageQuery;
-import com.cloudinfra.common.core.domain.PageResult;
 import com.cloudinfra.common.core.domain.Result;
 import com.cloudinfra.search.domain.UnifiedSearchResult;
 import com.cloudinfra.search.service.SearchProvider;

@@ -2,8 +2,6 @@ package com.cloudinfra.system.service;
 
 import com.cloudinfra.api.notification.NotificationApi;
 import com.cloudinfra.api.notification.dto.NotificationLogDTO;
-import com.cloudinfra.common.core.domain.PageQuery;
-import com.cloudinfra.common.core.domain.PageResult;
 import com.cloudinfra.common.core.domain.Result;
 import com.cloudinfra.common.core.domain.entity.SysOperLog;
 import com.cloudinfra.common.core.tenant.TenantContext;

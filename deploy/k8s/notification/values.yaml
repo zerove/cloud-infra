@@ -12,7 +12,7 @@ serviceAccount:
   name: ''
 podAnnotations:
   prometheus.io/scrape: 'true'
-  prometheus.io/port: '8084'
+  prometheus.io/port: '9301'
   prometheus.io/path: /management/prometheus
 podSecurityContext:
   runAsNonRoot: true
@@ -113,7 +113,7 @@ env:
 - name: SPRING_RABBITMQ_PASSWORD
   value: guest
 - name: JAVA_OPTS
-  value: "-XX:+UseG1GC -Xmx320m -Xms128m -XX:+UseCompactObjectHeaders -XX:+ExitOnOutOfMemoryError -XX:+UseContainerSupport"
+  value: "-XX:+UseG1GC -Xmx320m -Xms128m -XX:+UseCompactObjectHeaders -XX:+ExitOnOutOfMemoryError -XX:+UseContainerSupport -XX:MaxMetaspaceSize=256m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=96m -XX:MaxDirectMemorySize=128m"
 livenessProbe:
   httpGet:
     path: /management/health/liveness
