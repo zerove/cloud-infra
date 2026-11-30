@@ -371,7 +371,7 @@ class FileServiceImplTest {
 
         given(permissionService.hasAccess(userId, fileId, "READ")).willReturn(true);
         given(versionMapper.selectOne(any())).willReturn(version);
-        given(storageFactory.getStrategy()).willReturn(storageStrategy);
+        given(storageFactory.resolveForRead(org.mockito.ArgumentMatchers.anyString())).willReturn(storageStrategy);
         given(storageStrategy.download("/uploads/v2.txt")).willReturn(new ByteArrayInputStream("v2 content".getBytes()));
 
         // when
@@ -411,10 +411,13 @@ class FileServiceImplTest {
         v2.setVersionNumber(2);
         FileVersion v1 = new FileVersion();
         v1.setVersionNumber(1);
-        given(versionMapper.selectList(any())).willReturn(List.of(v2, v1));
+        com.baomidou.mybatisplus.extension.plugins.pagination.Page<FileVersion> page =
+            new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, Integer.MAX_VALUE, 2);
+        page.setRecords(List.of(v2, v1));
+        given(versionMapper.selectPage(any(), any())).willReturn(page);
 
         // when
-        List<FileVersion> history = fileService.getVersionHistory(1L);
+        List<FileVersion> history = fileService.getVersionHistory(1L, 1, Integer.MAX_VALUE);
 
         // then
         assertThat(history).hasSize(2);

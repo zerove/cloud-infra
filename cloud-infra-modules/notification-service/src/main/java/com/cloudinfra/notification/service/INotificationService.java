@@ -8,6 +8,8 @@ import com.cloudinfra.notification.domain.Notification;
 import com.cloudinfra.notification.domain.NotificationLog;
 import com.cloudinfra.notification.domain.dto.NotificationSendRequest;
 
+import java.util.List;
+
 public interface INotificationService {
     /**
      * 发送通知 (支持立即发送或定时调度)
@@ -25,6 +27,11 @@ public interface INotificationService {
      * 根据关键词检索通知 (检索标题和内容, 分页)
      */
     PageResult<Notification> searchNotifications(String keyword, PageQuery pageQuery);
+
+    /**
+     * 获取用户发送审计日志 (全量, 按发送时间倒序)
+     */
+    List<NotificationLog> getLogs(Long userId);
 
     /**
      * 获取用户发送审计日志 (按日志行分页, records 与 total 同为日志条数)

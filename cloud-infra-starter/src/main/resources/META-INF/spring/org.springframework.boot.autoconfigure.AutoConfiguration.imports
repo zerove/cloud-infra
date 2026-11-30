@@ -4,3 +4,4 @@ com.cloudinfra.starter.config.TraceIdAutoConfiguration
 com.cloudinfra.starter.config.AuditLogAutoConfiguration
 com.cloudinfra.starter.config.IdempotentAutoConfiguration
 com.cloudinfra.starter.config.ActuatorSecurityAutoConfiguration
+com.cloudinfra.starter.config.FeignTraceIdAutoConfiguration

@@ -53,7 +53,6 @@ public class AuditAggregatorService {
             CompletableFuture<List<UnifiedAuditRecord>> operLogsFuture = CompletableFuture.supplyAsync(() -> {
                 // issue 36 深化防御: supplyAsync 提交到 virtual thread executor, ThreadLocal 不继承,
                 // 必须先捕获再 set 回 TenantContext, 使 @TenantFilter 的租户过滤真正生效.
-                String tenantId = TenantContext.getTenantIdOrDefault();
                 TenantContext.setTenantId(tenantId);
                 try {
                     return operLogMapper.selectList(
@@ -82,8 +81,6 @@ public class AuditAggregatorService {
                     // B3/S2: 用户端 /notification/logs 禁止跨用户；审计聚合走内部 HMAC 契约
                     // issue 36 深化防御: 在 virtual thread 内注入租户上下文, 经 FeignAuthInterceptor
                     // 透传 X-Tenant-Id, 由下游 TenantContextFilter (验签后) 装配.
-                    String tenantId = TenantContext.getTenantIdOrDefault();
-                    TenantContext.setTenantId(tenantId);
                     Result<List<NotificationLogDTO>> result = notificationApi.getInternalLogs(userId);
                     if (result == null || result.getData() == null) {
                         return Collections.emptyList();

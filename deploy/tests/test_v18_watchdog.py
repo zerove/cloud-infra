@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test_v18_migration.sh 的看门狗守护测试。
+"""check_v18_migration.sh 的看门狗守护测试。
 
 为什么需要它: 看门狗本身是**保险丝**——平时不动作, 所以
 "它没被调用过"和"它坏了"在正常运行中**完全一样**(第三课)。
@@ -26,7 +26,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
-TARGET = os.path.join(REPO, "deploy", "tests", "test_v18_migration.sh")
+TARGET = os.path.join(REPO, "deploy", "tests", "check_v18_migration.sh")
 
 # 与被测脚本里的三个装置函数一一对应(只改装置, 不动看门狗逻辑)
 # ⚠️ 第三条锚的是 `x()`, 而它的原文**已经变过两次**:

@@ -75,15 +75,15 @@ class NotificationControllerMyEndpointsTest {
 
     @Test
     void myHistory_usesAuthenticatedUser_notClientUserIdParam() throws Exception {
-        given(notificationService.getNotificationHistory(eq(AUTHENTICATED_USER_ID), isNull(), isNull(), any(PageQuery.class)))
-            .willReturn(PageResult.empty());
+        given(notificationService.getNotificationHistory(eq(AUTHENTICATED_USER_ID), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt()))
+            .willReturn(java.util.List.of());
 
         mockMvc.perform(get("/notification/my/history").param("userId", "999").param("pageNum", "1").param("pageSize", "10"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.success").value(true));
 
         then(notificationService).should()
-            .getNotificationHistory(eq(AUTHENTICATED_USER_ID), isNull(), isNull(), any(PageQuery.class));
+            .getNotificationHistory(eq(AUTHENTICATED_USER_ID), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt());
     }
 
     @Test
@@ -110,15 +110,15 @@ class NotificationControllerMyEndpointsTest {
 
     @Test
     void legacyHistory_allowsSameUser_forCompatibility() throws Exception {
-        given(notificationService.getNotificationHistory(eq(AUTHENTICATED_USER_ID), isNull(), isNull(), any(PageQuery.class)))
-            .willReturn(PageResult.empty());
+        given(notificationService.getNotificationHistory(eq(AUTHENTICATED_USER_ID), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt()))
+            .willReturn(java.util.List.of());
 
         mockMvc.perform(get("/notification/history").param("userId", "42").param("pageNum", "1").param("pageSize", "10"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.success").value(true));
 
         then(notificationService).should()
-            .getNotificationHistory(eq(AUTHENTICATED_USER_ID), isNull(), isNull(), any(PageQuery.class));
+            .getNotificationHistory(eq(AUTHENTICATED_USER_ID), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt());
     }
 
     @Test
@@ -133,14 +133,14 @@ class NotificationControllerMyEndpointsTest {
 
     @Test
     void legacyLogs_allowsSameUser_forCompatibility() throws Exception {
-        given(notificationService.getLogs(eq(AUTHENTICATED_USER_ID), any(PageQuery.class)))
-            .willReturn(PageResult.empty());
+        given(notificationService.getLogs(eq(AUTHENTICATED_USER_ID)))
+            .willReturn(java.util.List.of());
 
         mockMvc.perform(get("/notification/logs").param("userId", "42").param("pageNum", "1").param("pageSize", "10"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.success").value(true));
 
-        then(notificationService).should().getLogs(eq(AUTHENTICATED_USER_ID), any(PageQuery.class));
+        then(notificationService).should().getLogs(eq(AUTHENTICATED_USER_ID));
     }
 
     @Test
@@ -172,13 +172,13 @@ class NotificationControllerMyEndpointsTest {
 
     @Test
     void myLogs_usesAuthenticatedUser_notClientUserIdParam() throws Exception {
-        given(notificationService.getLogs(eq(AUTHENTICATED_USER_ID), any(PageQuery.class)))
-            .willReturn(PageResult.empty());
+        given(notificationService.getLogs(eq(AUTHENTICATED_USER_ID)))
+            .willReturn(java.util.List.of());
 
         mockMvc.perform(get("/notification/my/logs").param("userId", "999").param("pageNum", "1").param("pageSize", "10"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.success").value(true));
 
-        then(notificationService).should().getLogs(eq(AUTHENTICATED_USER_ID), any(PageQuery.class));
+        then(notificationService).should().getLogs(eq(AUTHENTICATED_USER_ID));
     }
 }

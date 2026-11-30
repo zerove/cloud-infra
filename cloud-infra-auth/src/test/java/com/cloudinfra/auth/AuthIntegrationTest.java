@@ -148,7 +148,7 @@ class AuthIntegrationTest extends BaseIntegrationTest {
         Mockito.when(userApi.getUserDetail(Mockito.anyLong()))
             .thenReturn(Result.success(loginUserDetail));
 
-        Result<Map<String, Object>> loginResult = authController.login(loginUser);
+        Result<Map<String, Object>> loginResult = authController.login(new com.cloudinfra.auth.controller.dto.LoginRequest(loginUser.getUsername(), loginUser.getPassword(), loginUser.getCaptcha(), loginUser.getUuid()));
 
         // Then: 登录成功，返回 token 和 refreshToken
         assertThat(loginResult.isSuccess()).isTrue();
@@ -208,7 +208,7 @@ class AuthIntegrationTest extends BaseIntegrationTest {
         Mockito.when(userApi.getUserDetail(Mockito.anyLong()))
             .thenReturn(Result.success(loginUserDetail));
 
-        Result<Map<String, Object>> loginResult = authController.login(loginUser);
+        Result<Map<String, Object>> loginResult = authController.login(new com.cloudinfra.auth.controller.dto.LoginRequest(loginUser.getUsername(), loginUser.getPassword(), loginUser.getCaptcha(), loginUser.getUuid()));
 
         String refreshToken = (String) loginResult.getData().get("refreshToken");
         
@@ -274,7 +274,7 @@ class AuthIntegrationTest extends BaseIntegrationTest {
         Mockito.when(userApi.getUserDetail(Mockito.anyLong()))
             .thenReturn(Result.success(loginUserDetail));
 
-        Result<Map<String, Object>> loginResult = authController.login(loginUser);
+        Result<Map<String, Object>> loginResult = authController.login(new com.cloudinfra.auth.controller.dto.LoginRequest(loginUser.getUsername(), loginUser.getPassword(), loginUser.getCaptcha(), loginUser.getUuid()));
 
         String accessToken = (String) loginResult.getData().get("token");
 

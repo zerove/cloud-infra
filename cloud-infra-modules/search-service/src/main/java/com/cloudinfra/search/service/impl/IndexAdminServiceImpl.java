@@ -103,8 +103,29 @@ public class IndexAdminServiceImpl implements IndexAdminService {
             log.warn("重建索引 {}: 删除旧索引", indexName);
             indexOps.delete();
         }
+        // delete-then-create 之间等待目标索引分片释放, 避免 create 撞上尚未清理的旧分片
+        awaitShardsReady(indexOps, indexName);
         indexOps.createWithMapping();
         log.info("索引 {} 已重建(数据已清空)", indexName);
+    }
+
+    /**
+     * 等待目标索引(indexName)的分片释放; 判据绑定目标索引, 而非仅集群级计数。
+     */
+    private void awaitShardsReady(IndexOperations indexOps, String indexName) {
+        for (int attempt = 0; attempt < 50; attempt++) {
+            // indexOps 作用于 indexName; 旧索引已删除(!exists)即视为目标分片已释放
+            if (!indexOps.exists()) {
+                return;
+            }
+            indexOps.refresh();
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
     }
 
     @Override

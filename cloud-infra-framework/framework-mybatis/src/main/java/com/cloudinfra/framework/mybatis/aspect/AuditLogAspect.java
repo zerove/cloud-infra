@@ -3,6 +3,7 @@ package com.cloudinfra.framework.mybatis.aspect;
 import com.cloudinfra.common.core.annotation.AuditLog;
 import com.cloudinfra.common.context.UserContext;
 import com.cloudinfra.common.core.audit.IAuditLogService;
+import com.cloudinfra.common.util.SensitiveDataRedactor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.aspectj.lang.ProceedingJoinPoint;
