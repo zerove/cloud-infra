@@ -34,7 +34,7 @@ bash e2e-test.sh            # 6/6 业务断言 PASS
 - **核心**: Spring Boot 4.1.0 | JDK 25 (启用虚拟线程 Virtual Threads)
 - **云生态**: Spring Cloud 2025.1.2 | Spring Cloud Alibaba 2025.1.0.0
 - **注册与配置**: Nacos
-- **持久化**: MyBatis Plus 3.5.17 | PostgreSQL 16 | MySQL 8.4
+- **持久化**: MyBatis Plus 3.5.18.1 | PostgreSQL 16 | MySQL 8.4
 - **缓存与分布**: Redisson 4.7.0 | Redis 7.2
 - **安全**: Spring Security | JWT (jjwt 0.13.0) | RBAC (基于角色的访问控制)
 - **可观测性**: Micrometer Tracing | Prometheus | Actuator
