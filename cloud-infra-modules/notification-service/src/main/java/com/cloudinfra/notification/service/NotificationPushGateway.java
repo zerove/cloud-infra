@@ -1,7 +1,6 @@
 package com.cloudinfra.notification.service;
 
 import com.cloudinfra.notification.ws.NotificationWebSocketHandler;
-import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 /**
@@ -14,10 +13,7 @@ import org.springframework.stereotype.Component;
  * 依赖 ws 包的静态状态。
  */
 @Component
-@RequiredArgsConstructor
 public class NotificationPushGateway {
-
-    private final NotificationWebSocketHandler handler;
 
     /** 推送失败只记录, 不影响调用方主流程 —— 与原静态调用的语义保持一致。 */
     public void pushToUser(Long userId, Object payload) {

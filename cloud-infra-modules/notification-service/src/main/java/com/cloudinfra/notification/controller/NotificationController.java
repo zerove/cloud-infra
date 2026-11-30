@@ -140,10 +140,10 @@ public class NotificationController implements NotificationApi {
             return Result.success();
         } catch (com.cloudinfra.common.core.exception.BusinessException e) {
             Integer code = e.getCode();
-            if (code != null && code == com.cloudinfra.common.core.exception.ErrorCode.NO_PERMISSION.getCode()) {
+            if (code != null && code.equals(com.cloudinfra.common.core.exception.ErrorCode.NO_PERMISSION.getCode())) {
                 return Result.fail(403, e.getMessage());
             }
-            if (code != null && code == com.cloudinfra.common.core.exception.ErrorCode.RESOURCE_NOT_FOUND.getCode()) {
+            if (code != null && code.equals(com.cloudinfra.common.core.exception.ErrorCode.RESOURCE_NOT_FOUND.getCode())) {
                 return Result.fail(404, e.getMessage());
             }
             // 未预期错误码: 原样上抛给全局处理器, 不吞掉
