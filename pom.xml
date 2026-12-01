@@ -52,7 +52,8 @@
         <!-- gRPC / Protobuf 版本 -->
         <protobuf-maven-plugin.version>0.6.1</protobuf-maven-plugin.version>
         <protoc.version>4.34.2</protoc.version>
-        <grpc.version>1.80.0</grpc.version>
+        <grpc.version>1.86.0</grpc.version>
+        <grpc-java.version>1.86.0</grpc-java.version>
 
         <!-- Native Image Build Control -->
         <spring-boot.aot.skip>true</spring-boot.aot.skip>
@@ -88,6 +89,18 @@
 
     <dependencyManagement>
         <dependencies>
+            <!-- gRPC 对齐 (Spring Boot BOM 用 grpc-java.version 钉 grpc-*; 显式钉核心 artifact 防版本混用 e.g. grpc-inprocess1.86+grpc-core1.80) -->
+            <dependency><groupId>io.grpc</groupId><artifactId>grpc-core</artifactId><version>${grpc.version}</version></dependency>
+            <dependency><groupId>io.grpc</groupId><artifactId>grpc-api</artifactId><version>${grpc.version}</version></dependency>
+            <dependency><groupId>io.grpc</groupId><artifactId>grpc-context</artifactId><version>${grpc.version}</version></dependency>
+            <dependency><groupId>io.grpc</groupId><artifactId>grpc-util</artifactId><version>${grpc.version}</version></dependency>
+            <dependency><groupId>io.grpc</groupId><artifactId>grpc-protobuf-lite</artifactId><version>${grpc.version}</version></dependency>
+            <dependency><groupId>io.grpc</groupId><artifactId>grpc-inprocess</artifactId><version>${grpc.version}</version></dependency>
+<dependency><groupId>io.grpc</groupId><artifactId>grpc-netty-shaded</artifactId><version>${grpc.version}</version></dependency>
+            <dependency><groupId>io.grpc</groupId><artifactId>grpc-protobuf</artifactId><version>${grpc.version}</version></dependency>
+            <dependency><groupId>io.grpc</groupId><artifactId>grpc-services</artifactId><version>${grpc.version}</version></dependency>
+            <dependency><groupId>io.grpc</groupId><artifactId>grpc-stub</artifactId><version>${grpc.version}</version></dependency>
+            <dependency><groupId>io.grpc</groupId><artifactId>grpc-testing</artifactId><version>${grpc.version}</version></dependency>
             <dependency>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-dependencies</artifactId>
