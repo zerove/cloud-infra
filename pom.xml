@@ -30,23 +30,23 @@
         -->
         <test.internal-call.secret>test-only-not-a-real-credential</test.internal-call.secret>
 
-        <spring-boot.version>4.1.0</spring-boot.version>
+        <spring-boot.version>4.2.0</spring-boot.version>
         <spring-cloud.version>2025.1.3</spring-cloud.version>
         <spring-cloud-alibaba.version>2025.1.0.0</spring-cloud-alibaba.version>
 
         <mybatis-plus.version>3.5.18.1</mybatis-plus.version>
         <postgresql.version>42.7.2</postgresql.version>
-        <redisson.version>4.7.0</redisson.version>
+        <redisson.version>4.8.0</redisson.version>
         <hutool.version>5.8.48</hutool.version>
         <lombok.version>1.18.48</lombok.version>
-        <testcontainers.version>1.21.0</testcontainers.version>
+        <testcontainers.version>1.21.4</testcontainers.version>
         <jjwt.version>0.13.0</jjwt.version>
-        <springdoc.version>3.1.0</springdoc.version>
-        <archunit.version>1.4.1</archunit.version>
+        <springdoc.version>3.2.1</springdoc.version>
+        <archunit.version>1.5.1</archunit.version>
         <resilience4j.version>2.4.0</resilience4j.version>
         <spring-cloud-contract.version>4.2.0</spring-cloud-contract.version>
         <flyway.version>10.15.0</flyway.version>
-        <swagger-annotations.version>2.2.54</swagger-annotations.version>
+        <swagger-annotations.version>2.2.56</swagger-annotations.version>
         <jasypt.version>4.0.4</jasypt.version>
 
         <!-- gRPC / Protobuf 版本 -->
@@ -131,7 +131,7 @@
             <dependency>
                 <groupId>io.micrometer</groupId>
                 <artifactId>micrometer-registry-prometheus</artifactId>
-                <version>1.14.0</version>
+                <version>1.18.0</version>
             </dependency>
 
             <dependency>
@@ -329,12 +329,12 @@
             <dependency>
                 <groupId>org.springframework.cloud</groupId>
                 <artifactId>spring-cloud-starter-gateway-server-webmvc</artifactId>
-                <version>5.0.3</version>
+                <version>5.1.0</version>
             </dependency>
             <dependency>
                 <groupId>org.springframework.cloud</groupId>
                 <artifactId>spring-cloud-stream-test-support</artifactId>
-                <version>5.0.3</version>
+                <version>5.1.0</version>
                 <scope>test</scope>
             </dependency>
             <dependency>
@@ -456,7 +456,7 @@
                 <plugin>
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-compiler-plugin</artifactId>
-                    <version>3.13.0</version>
+                    <version>3.16.0</version>
                     <configuration>
                         <release>${java.version}</release>
                         <compilerArgs>

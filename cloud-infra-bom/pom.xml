@@ -22,7 +22,7 @@
         <!-- 第三方依赖版本 -->
         <protobuf.version>3.25.5</protobuf.version>
         <minio.version>8.5.7</minio.version>
-        <awaitility.version>4.2.0</awaitility.version>
+        <awaitility.version>4.4.0</awaitility.version>
     </properties>
 
     <dependencyManagement>
@@ -103,7 +103,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-deploy-plugin</artifactId>
-                <version>3.1.4</version>
+                <version>3.2.0</version>
                 <configuration>
                     <skip>false</skip>
                 </configuration>
