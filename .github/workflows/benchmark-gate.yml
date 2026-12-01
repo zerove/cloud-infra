@@ -11,6 +11,12 @@
 # ============================================================
 name: Benchmark Gate
 
+# PR 评论需要 pull-requests: write; Dependabot/fork PR 的 GITHUB_TOKEN 只读时
+# `Comment result on PR` 不应反过来把已通过的 benchmark 判红。
+permissions:
+  contents: read
+  pull-requests: write
+
 on:
   pull_request:
     branches: [master]
@@ -150,6 +156,8 @@ jobs:
 
       - name: Comment result on PR
         if: always() && github.event_name == 'pull_request'
+        # 评论失败(如 Dependabot 只读 token 403 Resource not accessible by integration)不应撼动 benchmark 结论
+        continue-on-error: true
         uses: actions/github-script@v9
         with:
           script: |
