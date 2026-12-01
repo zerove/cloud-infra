@@ -55,6 +55,39 @@ JAVA
   exit 0
 fi
 
+# ---- --self-test-station1: 负向对照（站 1b: 证明 `@Idempotent`/`@Enable...` 业务应用会被判红）----
+if [[ "${1:-}" == "--self-test-station1" ]]; then
+  probe="$REPO/cloud-infra-modules/system-module/src/main/java/com/cloudinfra/system/controller/ZzSelfTestProbeController.java"
+  cat > "$probe" <<'JAVA'
+package com.cloudinfra.system.controller;
+
+import com.cloudinfra.common.core.annotation.Idempotent;
+
+/** 临时探针: 故意应用 @Idempotent, 用于验证 quick_audit 站 1b 判红(⚪ 业务应用)。 */
+public class ZzSelfTestProbeController {
+    @Idempotent(expireSeconds = 10)
+    public String probe() {
+        return "probe";
+    }
+}
+JAVA
+  out=$(bash "$0" 2>&1); rc=$?
+  rm -f "$probe"
+  if [[ "$rc" -ne 1 ]]; then
+    echo "❌ self-test-station1 失败: 注入 @Idempotent 后期望 exit 1, 实际 exit $rc"
+    echo "$out" | tail -6
+    exit 1
+  fi
+  out2=$(bash "$0" 2>&1); rc2=$?
+  if [[ "$rc2" -ne 0 ]]; then
+    echo "❌ self-test-station1 失败: 移除探针后期望 exit 0, 实际 exit $rc2"
+    echo "$out2" | tail -6
+    exit 1
+  fi
+  echo "✅ self-test-station1 通过: 注入 @Idempotent 业务应用 → exit 1 (判红); 移除 → exit 0 (判绿)"
+  exit 0
+fi
+
 echo "==== 根目录: $(pwd) ===="
 
 # extract_order —— 只返回"显式 return 数字"或空串。
@@ -87,12 +120,33 @@ else
   echo "FAIL TCF: '$tcf' (期望 ≥9 注解；开关 $switches / TCF 含 order = $tcf)"; fail=$((fail+1)); fail_lines+=("站 0: 多租户"); fail_lines+=("站 3: trust chain")
 fi
 
-echo "==== 站 1: 已删除框架残留归零 ===="
-hits=$(grep -R --include='*.java' -nE '@Idempotent|@EnableOutbox|OpenApiExporter|WorkflowEngine|@EnableOpenApi' cloud-infra-modules 2>/dev/null | wc -l)
-if [[ "$hits" -eq 0 ]]; then
-  echo "PASS 0 命中。"
+echo "==== 站 1a: 已删除组件残留归零(全仓 src/main+src/test 必须 0; NOTE: ⚪ Built,Unused ≠ 已删除) ===="
+# @EnableOutbox 已=0; framework-seata/cloud-infra-codegen 已移除; 任何残留判红。
+scan_all=(cloud-infra-modules cloud-infra-common cloud-infra-framework cloud-infra-auth cloud-infra-api cloud-infra-gateway cloud-infra-starter)
+scanned_all=$(find "${scan_all[@]}" -path '*/src/*' -name '*.java' 2>/dev/null | wc -l)
+removed_hits=$(grep -R --include='*.java' -nE '@EnableOutbox|framework-seata|cloud-infra-codegen' "${scan_all[@]}" 2>/dev/null | wc -l)
+if [[ "$scanned_all" -lt 1 ]]; then
+  echo "FAIL 扫描器扫到 0 个 Java 文件 —— 守护自身失效, 不能判绿"; fail=$((fail+1)); fail_lines+=("站 1a: scanner empty")
+elif [[ "$removed_hits" -eq 0 ]]; then
+  echo "PASS 0 命中(扫了 $scanned_all 个 .java; @EnableOutbox/framework-seata/cloud-infra-codegen 全无)。"
 else
-  echo "FAIL 命中 $hits。禁止为凑完整而补齐配套。"; fail=$((fail+1)); fail_lines+=("站 1: 框架残留")
+  echo "FAIL 命中 $removed_hits 个已移除组件残留。"; fail=$((fail+1)); fail_lines+=("站 1a: removed residual")
+fi
+
+echo "==== 站 1b: ⚪ Built,Unused 未被业务使用 / @Enable... 未启用(≠ 已删除; 禁在 ⚪ 上建) ===="
+# 业务模块不应用 @Idempotent/@EnableOutbox/@EnableOpenApi + 不在业务侧引用 WorkflowEngine/OpenApiExporter。
+# @Idempotent/IdempotentAspect/IdempotencyStore/WorkflowEngine(+AutoConfiguration)/OpenApiExporter/@EnableOpenApi
+# 本身是 ⚪(存在、自测、业务=0), 不是"已删除"; 守护只要求业务零引用 + @Enable... 未开。
+biz_scan=(cloud-infra-modules cloud-infra-auth)
+scanned_biz=$(find "${biz_scan[@]}" -path '*/src/main/*' -name '*.java' 2>/dev/null | wc -l)
+hits=$(grep -R --include='*.java' -nE '@Idempotent\(|@EnableOutbox\(|@EnableOpenApi\(|WorkflowEngine|OpenApiExporter' "${biz_scan[@]}" 2>/dev/null | grep -vE '/src/test/' | grep -vE '移除 @Idempotent' | wc -l)
+if [[ "$scanned_biz" -lt 1 ]]; then
+  echo "FAIL 扫描器扫到 0 个业务 Java 文件 —— 守护自身失效, 不能判绿"; fail=$((fail+1)); fail_lines+=("站 1b: scanner empty")
+elif [[ "$hits" -eq 0 ]]; then
+  echo "PASS 0 业务应用(扫了 $scanned_biz 个业务 .java); ⚪ 不等于已删除, 禁在 ⚪ 上建。"
+  echo "  ⚪ 框架层存在但业务=0: @Idempotent/IdempotentAspect/IdempotencyStore(M6-02); Outbox(M6-03); WorkflowEngine+AutoConfiguration(M6-04); @EnableOpenApi/OpenApiExporter(M6-05); gRPC(M7-02, 冻结)。"
+else
+  echo "FAIL 命中 $hits 业务应用/引用。禁止为凑完整而补齐配套; ⚪ 不在其上建。"; fail=$((fail+1)); fail_lines+=("站 1b: ⚪ applied/used")
 fi
 
 echo "==== 站 2: Controller @PreAuthorize 覆盖率（豁免清单: internal 端点 / 登录 / 验证码 / 健康检查）===="

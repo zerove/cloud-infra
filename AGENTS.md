@@ -640,8 +640,17 @@ rg -c "@TenantFilter" --type java cloud-infra-modules          # 期望 ≥9
 for f in deploy/config/{system-module,file-service,notification-service}.yaml; do
   rg -n "^  tenant:" "$f"; done                                # 期望 enabled: true
 
-# 1. 已删除框架残留归零（幂等 / Outbox / OpenAPI / 编排引擎）
-rg '@Idempotent|@EnableOutbox|OpenApiExporter|WorkflowEngine|@EnableOpenApi' --type java cloud-infra-modules  # 期望 0
+# 1a. 已删除组件残留归零（全仓 src/main + src/test 期望 0；NOTE: `⚪ Built,Unused` ≠ 已删除!）
+#   `@EnableOutbox`→0; `framework-seata`/`cloud-infra-codegen` 已移除; `@Idempotent`/`@EnableOutbox`/`@EnableOpenApi` 以下同...
+rg '@EnableOutbox|cloud-infra-codegen' --type java cloud-infra-modules cloud-infra-common cloud-infra-framework cloud-infra-auth cloud-infra-api cloud-infra-gateway cloud-infra-starter  # 期望 0
+# 1b. `⚪ Built,Unused` 不被业务使用 / `@Enable...` 未启用（业务模块期望 0）
+#   `@Idempotent`(`IdempotentAspect`/`IdempotencyStore`,M6-02)/`@EnableOutbox`(M6-03)/`@EnableOpenApi`(`OpenApiAutoConfiguration`,M6-05)/
+#   `WorkflowEngine`(`WorkflowEngineAutoConfiguration`,M6-04)/`OpenApiExporter` 本身是 `⚪`(存在、自测、业务=0), **不是 removed**; 守护只要求业务零引用+`@Enable...`未开; `@Idempotent` 当前已移除应用(`AuthController` line57 注释)+M6-02 `⚪`.
+#   注意 raw `rg` 也会匹配注释/javadoc(`@Idempotent(REPLAY)` 移除注释、`@Idempotent(...)` 文档); 一键固化版过滤 + scanner 健壮 + 负向对照:
+#   `rg '@Idempotent\(|@EnableOutbox\(|@EnableOpenApi\(|WorkflowEngine|OpenApiExporter' --type java cloud-infra-modules cloud-infra-auth  # 期望 0(src/main; 忽略注释)
+#   bash deploy/tests/quick_audit.sh            # 站 1a removed + 1b `⚪` + scanner + 站2/3
+#   bash deploy/tests/quick_audit.sh --self-test          # 站2 负向对照
+#   bash deploy/tests/quick_audit.sh --self-test-station1 # 站1b 负向对照(@Idempotent 业务应用→红)
 
 # 2. Controller @PreAuthorize 覆盖率（非 /internal/** 仅计业务 controller）
 python3 - <<'PYEOF'
