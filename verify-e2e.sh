@@ -1219,7 +1219,7 @@ check_commit_runtime() {
     # GitHub Actions 注解 (CI 上可见); 仍**只告警、不判红**:
     # 已实证当前已绿 E2E 可在运行期 commit ≥85% (如 177%) 仍 [5/7] healthy + 25/0 + RUN_OK;
     # 真正的启动失败由 [5/7] `fail 未 healthy` 兜底, 运行期硬红会打破已绿 CI。
-    echo "::warning::[运行期] 全局 commit 预算 $pct% ≥ 85% (宿主机 vm.overcommit_memory=2 下内核可能拒绝 malloc; 仅告警不判红, 见 [5/7] healthy 结果)"
+    echo "::warning::全局 commit 预算 $pct% ≥ 85% (宿主机 vm.overcommit_memory=2 下内核可能拒绝 malloc; 仅告警不判红, 见 [5/7] healthy 结果)"
   fi
 }
 while :; do
