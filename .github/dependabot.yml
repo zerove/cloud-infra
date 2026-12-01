@@ -11,14 +11,6 @@ updates:
       time: "09:00"
       timezone: "Asia/Shanghai"
     open-pull-requests-limit: 5
-    # 减少分支堆积: 非 major 的 minor+patch 合并为一个 PR; major 仍单独(人工评估)
-    groups:
-      maven-minor-patch:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
     labels:
       - "dependencies"
       - "maven"
@@ -28,7 +20,7 @@ updates:
     ignore:
       # 主要版本升级需人工评估
       - dependency-name: "org.springframework.boot"
-        update-types: ["version-update:semver-major"]
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
       - dependency-name: "org.springframework.cloud"
         update-types: ["version-update:semver-major"]
       - dependency-name: "com.alibaba.cloud"
@@ -45,13 +37,6 @@ updates:
       time: "09:00"
       timezone: "Asia/Shanghai"
     open-pull-requests-limit: 3
-    groups:
-      actions-minor-patch:
-        patterns:
-          - "*"
-        update-types:
-          - "minor"
-          - "patch"
     labels:
       - "dependencies"
       - "github-actions"
