@@ -21,7 +21,7 @@
         <!-- Protobuf Java runtime (与 protoc 版本匹配) -->
         <protobuf-java.version>4.34.2</protobuf-java.version>
         <!-- grpc-java 版本 (与 Spring Boot 4.1.0 兼容, 本地缓存已有 1.80.0) -->
-        <grpc.version>1.80.0</grpc.version>
+        <grpc.version>1.86.0</grpc.version>
     </properties>
 
     <dependencies>
