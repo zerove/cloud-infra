@@ -21,6 +21,10 @@ updates:
       # 主要版本升级需人工评估
       - dependency-name: "org.springframework.boot"
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      # io.micrometer 版本随 Spring Boot BOM; 单独 bump micrometer-registry-* 会与
+      # micrometer-core / io.prometheus metrics client 混版本 (NoClassDefFoundError MetricFamilyDescriptor)
+      - dependency-name: "io.micrometer"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
       - dependency-name: "org.springframework.cloud"
         update-types: ["version-update:semver-major"]
       - dependency-name: "com.alibaba.cloud"
