@@ -14,7 +14,7 @@ jobs:
   e2e:
     name: End-to-End Verify
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
@@ -215,7 +215,24 @@ jobs:
         # `-o pipefail`, 管道退出码取自 tee(恒 0) → verify-e2e.sh 失败会被整个吞掉,
         # 表现为"这步绿了, 下一步却莫名其妙地 Connection refused"。
         # 2026-10-02 的 E2E 红灯正是这样被掩盖的。
-        run: bash verify-e2e.sh 2>&1 | tee /tmp/e2e.log
+        #
+        # 2026-11-30 修复: `bash verify-e2e.sh 2>&1 | tee /tmp/e2e.log` 在 E2E 已打印
+        # `结果: N PASS / 0 FAIL` + verify-e2e.sh 已 exit 后, 仍有后代进程持有 stdout/stderr fd,
+        # 外层 `tee` 等不到 EOF 而永久卡住, 直到 job timeout 取消 (两条 run 实测均 ~14.5m 挂起,
+        # 且已全绿却判 cancelled, 后续步骤无法运行)。改为后台执行 + `tail -f --pid` 跟随进程退出,
+        # 不再依赖管道 EOF; 输出写入 /tmp/e2e.log 并实时打印; /tmp/e2e.log 路径保留供失败时上传。
+        # 同时把 job timeout-minutes 30 -> 40 作为安全边际。
+        run: |
+          : > /tmp/e2e.log
+          bash verify-e2e.sh > /tmp/e2e.log 2>&1 &
+          E2E_PID=$!
+          tail -n +1 -f --pid="$E2E_PID" /tmp/e2e.log &
+          TAIL_PID=$!
+          RC=0
+          # `shell: bash` 带 -e: `wait` 返回非零会提前中断, 必须 `|| RC=$?` 兜底
+          wait "$E2E_PID" || RC=$?
+          wait "$TAIL_PID" || true
+          exit "$RC"
         shell: bash
         env:
           # 让 compose 在 runner 上能找到 Nacos
