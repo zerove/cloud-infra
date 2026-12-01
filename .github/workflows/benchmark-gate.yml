@@ -24,7 +24,7 @@ jobs:
     if: contains(github.event.pull_request.labels.*.name, 'benchmark') || github.event.action == 'labeled'
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 2  # 需要对比上一次提交
 
@@ -140,7 +140,7 @@ jobs:
 
       - name: Upload benchmark report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: benchmark-gate-report
           path: |
