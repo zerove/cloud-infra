@@ -63,9 +63,9 @@ package com.cloudinfra.system.controller;
 
 import com.cloudinfra.common.core.annotation.Idempotent;
 
-/** 临时探针: 故意应用 @Idempotent, 用于验证 quick_audit 站 1b 判红(⚪ 业务应用)。 */
+/** 临时探针: 故意应用 @Idempotent, 用于验证 quick_audit 站 1b 判红(@Idempotent(REPLAY) 业务应用)。 */
 public class ZzSelfTestProbeController {
-    @Idempotent(expireSeconds = 10)
+    @Idempotent(mode = Idempotent.Mode.REPLAY, expireSeconds = 86400)
     public String probe() {
         return "probe";
     }
@@ -139,14 +139,17 @@ echo "==== 站 1b: ⚪ Built,Unused 未被业务使用 / @Enable... 未启用(�
 # 本身是 ⚪(存在、自测、业务=0), 不是"已删除"; 守护只要求业务零引用 + @Enable... 未开。
 biz_scan=(cloud-infra-modules cloud-infra-auth)
 scanned_biz=$(find "${biz_scan[@]}" -path '*/src/main/*' -name '*.java' 2>/dev/null | wc -l)
-hits=$(grep -R --include='*.java' -nE '@Idempotent\(|@EnableOutbox\(|@EnableOpenApi\(|WorkflowEngine|OpenApiExporter' "${biz_scan[@]}" 2>/dev/null | grep -vE '/src/test/' | grep -vE '移除 @Idempotent' | wc -l)
+# @Idempotent(REJECT) 允许(非 `⚪` 违规,但不自动 🟢; 要 `cloud-infra.idempotent.enabled=true`+P0-2+证据);
+# 禁 `@Idempotent(REPLAY)`/`Idempotent.Mode.REPLAY`(假成功/无 key/非真实业务; `@Idempotent(REPLAY) on AuthController.register` 2026-09-29 removed, issue27-4); 过滤注释/javadoc。
+hits=$(grep -R --include='*.java' -nE '@Idempotent\(REPLAY|Idempotent.Mode.REPLAY|@EnableOutbox\(|@EnableOpenApi\(|WorkflowEngine|OpenApiExporter' "${biz_scan[@]}" 2>/dev/null | grep -vE '/src/test/' | grep -vE '移除 @Idempotent' | grep -vE ':[[:space:]]*//' | grep -vE 'M6-02 Phase1' | wc -l)
+reject_applied=$(grep -R --include='*.java' -nE '@Idempotent\(' "${biz_scan[@]}" 2>/dev/null | grep -vE '/src/test/' | grep -vE ':[[:space:]]*//' | grep -vE '移除 @Idempotent' | grep -vE 'M6-02 Phase1' | wc -l)
 if [[ "$scanned_biz" -lt 1 ]]; then
   echo "FAIL 扫描器扫到 0 个业务 Java 文件 —— 守护自身失效, 不能判绿"; fail=$((fail+1)); fail_lines+=("站 1b: scanner empty")
 elif [[ "$hits" -eq 0 ]]; then
-  echo "PASS 0 业务应用(扫了 $scanned_biz 个业务 .java); ⚪ 不等于已删除, 禁在 ⚪ 上建。"
-  echo "  ⚪ 框架层存在但业务=0: @Idempotent/IdempotentAspect/IdempotencyStore(M6-02, cloud-infra-starter IdempotentAutoConfiguration opt-in cloud-infra.idempotent.enabled=true, 非@Component, P0-2已修, applied=0); Outbox(M6-03, @EnableOutbox->0); WorkflowEngine+AutoConfiguration(M6-04); @EnableOpenApi/OpenApiExporter(M6-05); gRPC(M7-02, 冻结)。"
+  echo "PASS 无禁用业务引用(扫了 $scanned_biz 个业务 .java); ⚪ 不等于已删除, 禁在 ⚪ 上建; @Idempotent(REJECT) applied=$reject_applied (允许但不自动 🟢, 见 M6-02 三证据+负向对照)。"
+  echo "  ⚪/装配: @Idempotent(REJECT default)/@Idempotent(REPLAY opt-in,要真实 client key)/IdempotentAspect/IdempotencyStore(M6-02, cloud-infra-starter IdempotentAutoConfiguration opt-in cloud-infra.idempotent.enabled=true, 非@Component, P0-2已修); Outbox(M6-03,@EnableOutbox->0); WorkflowEngine(M6-04); @EnableOpenApi/OpenApiExporter(M6-05); gRPC(M7-02,⛔)。"
 else
-  echo "FAIL 命中 $hits 业务应用/引用。禁止为凑完整而补齐配套; ⚪ 不在其上建。"; fail=$((fail+1)); fail_lines+=("站 1b: ⚪ applied/used")
+  echo "FAIL 命中 $hits 业务应用/引用(@Idempotent(REPLAY)/@EnableOutbox/@EnableOpenApi/WorkflowEngine/OpenApiExporter)。禁止为凑完整而补齐配套; ⚪ 不在其上建; @Idempotent(REJECT) 见证据。"; fail=$((fail+1)); fail_lines+=("站 1b: REPLAY/removed applied/used")
 fi
 
 echo "==== 站 2: Controller @PreAuthorize 覆盖率（豁免清单: internal 端点 / 登录 / 验证码 / 健康检查）===="

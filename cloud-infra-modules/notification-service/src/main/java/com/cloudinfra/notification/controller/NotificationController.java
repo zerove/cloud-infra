@@ -1,5 +1,6 @@
 package com.cloudinfra.notification.controller;
 
+import com.cloudinfra.common.core.annotation.Idempotent;
 import com.cloudinfra.api.notification.NotificationApi;
 import com.cloudinfra.api.notification.dto.NotificationDTO;
 import com.cloudinfra.api.notification.dto.NotificationHistoryResponse;
@@ -80,6 +81,8 @@ public class NotificationController implements NotificationApi {
     @Operation(summary = "发送通知")
     @PreAuthorize("@ss.hasPermi('notification:send')")
     @PostMapping("/send")
+    // M6-02 Phase1: @Idempotent(REJECT) 防抖(非 REPLAY; 无假成功; 短窗口内重复 send 拒绝; 见 IdempotentAspect).
+    @Idempotent(mode = Idempotent.Mode.REJECT, expireSeconds = 10)
     public Result<NotificationResponse> send(@Valid @RequestBody NotificationRequest request) {
         NotificationSendRequest sendRequest = new NotificationSendRequest(
                 request.userId(),
