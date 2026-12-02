@@ -84,6 +84,8 @@ management:
       probability: 1.0
 # 平台能力配置
 cloud-infra:
+  idempotent:
+    enabled: true
   tenant:
     # 多租户隔离（M6-01）。2026-10-01 开启。
     # NotificationMapper / UserNotificationPreferenceMapper 带类级 @TenantFilter，
