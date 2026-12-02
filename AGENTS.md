@@ -644,7 +644,7 @@ for f in deploy/config/{system-module,file-service,notification-service}.yaml; d
 #   `@EnableOutbox`→0; `framework-seata`/`cloud-infra-codegen` 已移除; `@Idempotent`/`@EnableOutbox`/`@EnableOpenApi` 以下同...
 rg '@EnableOutbox|cloud-infra-codegen' --type java cloud-infra-modules cloud-infra-common cloud-infra-framework cloud-infra-auth cloud-infra-api cloud-infra-gateway cloud-infra-starter  # 期望 0
 # 1b. `⚪ Built,Unused` 不被业务使用 / `@Enable...` 未启用（业务模块期望 0）
-#   `@Idempotent`(`IdempotentAspect`/`IdempotencyStore`,M6-02)/`@EnableOutbox`(M6-03)/`@EnableOpenApi`(`OpenApiAutoConfiguration`,M6-05)/
+#   `@Idempotent`(`IdempotentAspect`/`IdempotencyStore`,M6-02; `cloud-infra-starter` `IdempotentAutoConfiguration`, **opt-in `cloud-infra.idempotent.enabled=true`, 非 `@Component`, P0-2 已修 `AutoConfiguration.imports`, `IdempotentOptInTest`; applied=0 + `@Idempotent(REPLAY) on AuthController.register` 2026-09-29 移除(username UNIQUE + 无 Idempotency-Key + 假成功, issue27-4)**)/`@EnableOutbox`(M6-03, `@EnableOutbox`→0, P1 已修)/`@EnableOpenApi`(`OpenApiAutoConfiguration`,M6-05, 无业务)/
 #   `WorkflowEngine`(`WorkflowEngineAutoConfiguration`,M6-04)/`OpenApiExporter` 本身是 `⚪`(存在、自测、业务=0), **不是 removed**; 守护只要求业务零引用+`@Enable...`未开; `@Idempotent` 当前已移除应用(`AuthController` line57 注释)+M6-02 `⚪`.
 #   注意 raw `rg` 也会匹配注释/javadoc(`@Idempotent(REPLAY)` 移除注释、`@Idempotent(...)` 文档); 一键固化版过滤 + scanner 健壮 + 负向对照:
 #   `rg '@Idempotent\(|@EnableOutbox\(|@EnableOpenApi\(|WorkflowEngine|OpenApiExporter' --type java cloud-infra-modules cloud-infra-auth  # 期望 0(src/main; 忽略注释)

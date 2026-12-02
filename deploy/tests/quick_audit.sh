@@ -144,7 +144,7 @@ if [[ "$scanned_biz" -lt 1 ]]; then
   echo "FAIL 扫描器扫到 0 个业务 Java 文件 —— 守护自身失效, 不能判绿"; fail=$((fail+1)); fail_lines+=("站 1b: scanner empty")
 elif [[ "$hits" -eq 0 ]]; then
   echo "PASS 0 业务应用(扫了 $scanned_biz 个业务 .java); ⚪ 不等于已删除, 禁在 ⚪ 上建。"
-  echo "  ⚪ 框架层存在但业务=0: @Idempotent/IdempotentAspect/IdempotencyStore(M6-02); Outbox(M6-03); WorkflowEngine+AutoConfiguration(M6-04); @EnableOpenApi/OpenApiExporter(M6-05); gRPC(M7-02, 冻结)。"
+  echo "  ⚪ 框架层存在但业务=0: @Idempotent/IdempotentAspect/IdempotencyStore(M6-02, cloud-infra-starter IdempotentAutoConfiguration opt-in cloud-infra.idempotent.enabled=true, 非@Component, P0-2已修, applied=0); Outbox(M6-03, @EnableOutbox->0); WorkflowEngine+AutoConfiguration(M6-04); @EnableOpenApi/OpenApiExporter(M6-05); gRPC(M7-02, 冻结)。"
 else
   echo "FAIL 命中 $hits 业务应用/引用。禁止为凑完整而补齐配套; ⚪ 不在其上建。"; fail=$((fail+1)); fail_lines+=("站 1b: ⚪ applied/used")
 fi
