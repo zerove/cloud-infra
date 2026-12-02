@@ -41,7 +41,8 @@ class IdempotentRejectL3IT {
 
     @Container
     static GenericContainer<?> redis = new GenericContainer<>(DockerImageName.parse("redis:7-alpine"))
-        .withExposedPorts(6379);
+        .withExposedPorts(6379)
+        .withStartupTimeout(java.time.Duration.ofMinutes(3));
 
     RedisTemplate<String, Object> redisTemplate;
     LettuceConnectionFactory connectionFactory;
