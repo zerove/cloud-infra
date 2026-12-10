@@ -1,6 +1,7 @@
 package com.cloudinfra.notification.ws;
 
 import com.cloudinfra.notification.config.MetricsBinder;
+import com.cloudinfra.notification.service.channel.NotificationChannel.SessionSendResult;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.Counter;
@@ -16,6 +17,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -148,11 +151,20 @@ public class NotificationWebSocketHandler {
      * 向指定用户的所有活跃连接推送通知 (静态方法, 可被任意 service 调用)
      */
     public static int pushToUser(Long userId, Object payload) {
+        return (int) pushToUserDetailed(userId, payload).stream()
+            .filter(SessionSendResult::delivered)
+            .count();
+    }
+
+    /** 向指定用户的所有活跃连接推送，返回每个 session 的真实结果。 */
+    public static List<SessionSendResult> pushToUserDetailed(Long userId, Object payload) {
         Set<Session> userSessions = sessions.get(userId);
         if (userSessions == null || userSessions.isEmpty()) {
             log.debug("用户 {} 无活跃 WebSocket 连接, 跳过推送", userId);
-            return 0;
+            return List.of();
         }
+
+        List<Session> sessionSnapshot = new ArrayList<>(userSessions);
         String json;
         try {
             json = OBJECT_MAPPER.writeValueAsString(Map.of(
@@ -163,16 +175,21 @@ public class NotificationWebSocketHandler {
             ));
         } catch (JsonProcessingException e) {
             log.error("序列化推送消息失败: userId={}", userId, e);
-            return 0;
+            return sessionSnapshot.stream()
+                .map(session -> new SessionSendResult(
+                    session.getId(),
+                    false,
+                    "serialization failed: " + e.getMessage()))
+                .toList();
         }
-        int success = 0;
-        for (Session session : userSessions) {
-            if (sendText(session, json)) {
-                success++;
-            }
+
+        List<SessionSendResult> results = new ArrayList<>(sessionSnapshot.size());
+        for (Session session : sessionSnapshot) {
+            results.add(sendTextWithResult(session, json));
         }
-        log.info("WebSocket 推送: userId={}, 成功={}/{}", userId, success, userSessions.size());
-        return success;
+        int success = (int) results.stream().filter(SessionSendResult::delivered).count();
+        log.info("WebSocket 推送: userId={}, 成功={}/{}", userId, success, sessionSnapshot.size());
+        return results;
     }
 
     public static int activeConnectionCount() {
@@ -195,8 +212,17 @@ public class NotificationWebSocketHandler {
     }
 
     private static boolean sendText(Session session, String text) {
+        return sendTextWithResult(session, text).delivered();
+    }
+
+    /** 发送一条消息到一个 session，并返回该 session 自己的结果。 */
+    private static SessionSendResult sendTextWithResult(Session session, String text) {
+        String sessionId = session == null ? null : session.getId();
+        if (session == null) {
+            return new SessionSendResult(null, false, "session is null");
+        }
         if (!session.isOpen()) {
-            return false;
+            return new SessionSendResult(sessionId, false, "session closed");
         }
         // getBasicRemote() 返回的是**阻塞式且非线程安全**的端点: Tomcat 用状态机保护它,
         // 同一连接上有第二个线程进入时会抛
@@ -213,19 +239,19 @@ public class NotificationWebSocketHandler {
                 if (PUSH_SUCCESS != null) {
                     PUSH_SUCCESS.increment();
                 }
-                return true;
-            } catch (IOException e) {
+                return new SessionSendResult(sessionId, true, null);
+            } catch (IOException | IllegalStateException e) {
                 if (PUSH_FAILURE != null) {
                     PUSH_FAILURE.increment();
                 }
                 log.warn("WebSocket 发送失败, 关闭 session: sessionId={}, err={}",
-                    session.getId(), e.getMessage());
+                    sessionId, e.getMessage());
                 try {
                     session.close();
                 } catch (IOException ignored) {
                     // ignore
                 }
-                return false;
+                return new SessionSendResult(sessionId, false, e.getMessage());
             }
         }
     }

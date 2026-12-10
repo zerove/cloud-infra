@@ -3,6 +3,7 @@ package com.cloudinfra.notification;
 import com.cloudinfra.framework.security.filter.HeaderAuthenticationFilter;
 import com.cloudinfra.framework.security.handler.AccessDeniedHandlerImpl;
 import com.cloudinfra.framework.security.handler.AuthenticationEntryPointImpl;
+import com.cloudinfra.api.notification.enums.DispatchStatus;
 import com.cloudinfra.api.notification.enums.NotificationStatus;
 import com.cloudinfra.api.notification.enums.NotificationType;
 import com.cloudinfra.common.core.domain.Result;
@@ -247,7 +248,7 @@ public class NotificationServiceIntegrationTest {
         registry.add("spring.rabbitmq.username", rabbitmq::getAdminUsername);
         registry.add("spring.rabbitmq.password", rabbitmq::getAdminPassword);
         // 必须启动消费者: 分发由 NotificationDispatchConsumer 完成, 禁用它则
-        // status=SENT / 日志 SUCCESS 两个断言永远无法满足。
+        // UNSUPPORTED 日志 / dispatch FAILED 等断言永远无法满足。
         registry.add("spring.rabbitmq.listener.simple.auto-startup", () -> "true");
         registry.add("spring.elasticsearch.uris", () -> "");
     }
@@ -280,7 +281,7 @@ public class NotificationServiceIntegrationTest {
     }
 
     @Test
-    void sendNotification_simpleContent_shouldCreateNotificationAndLogs() {
+    void sendNotification_unsupportedEmail_shouldCreateNotificationAndUnsupportedLog() {
         // Given
         NotificationSendRequest request = new NotificationSendRequest(
                 1L, "测试标题", "测试内容", NotificationType.EMAIL,
@@ -312,14 +313,15 @@ public class NotificationServiceIntegrationTest {
             assertThat(n.getUserId()).isEqualTo(1L);
             assertThat(n.getType()).isEqualTo(NotificationType.EMAIL);
             
-            // 状态应为 SENT（异步分发完成后）
-            assertThat(n.getStatus()).isEqualTo(NotificationStatus.SENT);
+            // 状态应为 FAILED；渠道不支持不是已送达 SENT
+            assertThat(n.getStatus()).isEqualTo(NotificationStatus.UNREAD);
+            assertThat(n.getDispatchStatus()).isEqualTo(DispatchStatus.FAILED);
         });
 
         await().atMost(ASYNC_DISPATCH_TIMEOUT).untilAsserted(() -> {
             List<NotificationLog> logs = logMapper.selectList(null);
             assertThat(logs).hasSize(1);
-            assertThat(logs.get(0).getStatus()).isEqualTo("SUCCESS");
+            assertThat(logs.get(0).getStatus()).isEqualTo("UNSUPPORTED");
             assertThat(logs.get(0).getChannelCode()).isEqualTo("email");
         });
     }
@@ -373,7 +375,7 @@ public class NotificationServiceIntegrationTest {
     }
 
     @Test
-    void sendNotification_withTemplate_shouldRenderAndSend() {
+    void sendNotification_withTemplate_shouldRenderAndReportUnsupported() {
         // Given - 先创建模版
         NotificationTemplate template = new NotificationTemplate();
         template.setTemplateCode("WELCOME_EMAIL");
@@ -404,7 +406,8 @@ public class NotificationServiceIntegrationTest {
             Notification n = notifications.get(0);
             assertThat(n.getTitle()).isEqualTo("欢迎 张三");
             assertThat(n.getContent()).isEqualTo("尊敬的 张三，欢迎加入！");
-            assertThat(n.getStatus()).isEqualTo(NotificationStatus.SENT);
+            assertThat(n.getStatus()).isEqualTo(NotificationStatus.UNREAD);
+            assertThat(n.getDispatchStatus()).isEqualTo(DispatchStatus.FAILED);
         });
     }
 

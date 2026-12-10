@@ -1,17 +1,21 @@
 package com.cloudinfra.notification.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.cloudinfra.api.notification.enums.NotificationStatus;
 import com.cloudinfra.notification.domain.Notification;
 import com.cloudinfra.notification.domain.NotificationLog;
 import com.cloudinfra.notification.domain.dto.NotificationSendRequest;
 import com.cloudinfra.notification.mapper.NotificationDispatchMapper;
 import com.cloudinfra.notification.mapper.NotificationLogMapper;
+import com.cloudinfra.notification.service.channel.ChannelUnsupportedException;
 import com.cloudinfra.notification.service.channel.NotificationChannel;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -27,10 +31,12 @@ import java.util.stream.Collectors;
  *   <li>{@code NotificationDispatchRecoveryTask} — 定时补扫 (崩溃恢复路径)</li>
  * </ul>
  *
- * <p><b>分发失败不抛异常</b>: 渠道投递失败已把行退回 {@code PENDING},
+ * <p><b>分发失败不抛异常</b>: 可重试渠道失败已把行退回 {@code PENDING},
  * 由 {@code NotificationDispatchRecoveryTask} 按时间间隔重投 (达到上限置
- * {@code FAILED})。此处只需把结果如实落到 {@code dispatch_status} 与
- * {@code sys_notification_log}, 便于观测与人工介入。
+ * {@code FAILED}); 仅剩 {@code UNSUPPORTED} 渠道时进入终态 {@code FAILED}。
+ * 结果如实落到 {@code dispatch_status} 与 {@code sys_notification_log},
+ * 包含 {@code SUCCESS} / {@code FAIL} / {@code UNSUPPORTED} /
+ * {@code PARTIAL} / {@code SKIPPED}, 便于观测与人工介入。
  */
 @Slf4j
 @Component
@@ -57,17 +63,28 @@ public class NotificationDispatcher {
             return;
         }
 
-        List<NotificationChannel> channels = resolveChannels(notification);
-        if (channels.isEmpty()) {
+        List<NotificationChannel> availableChannels = resolveChannels(notification);
+        if (availableChannels.isEmpty()) {
             log.info("[Dispatch] 无可用渠道, 直接标记已分发: id={}", notificationId);
             dispatchMapper.markDispatched(notificationId);
             return;
         }
 
-        log.info("[Dispatch] 开始分发: id={}, channels={}", notificationId,
-            channels.stream().map(NotificationChannel::getChannelCode).collect(Collectors.toList()));
+        Map<String, ChannelSendOutcome> perChannelOutcomes = findPriorOutcomes(notificationId);
+        List<NotificationChannel> channelsToAttempt = availableChannels.stream()
+            .filter(channel -> shouldAttempt(perChannelOutcomes.get(channel.getChannelCode())))
+            .toList();
 
-        List<CompletableFuture<Boolean>> futures = channels.stream()
+        if (channelsToAttempt.isEmpty()) {
+            log.info("[Dispatch] 没有需要重试的失败渠道: id={}", notificationId);
+            persistOutcome(notification, perChannelOutcomes);
+            return;
+        }
+
+        log.info("[Dispatch] 开始分发: id={}, channels={}", notificationId,
+            channelsToAttempt.stream().map(NotificationChannel::getChannelCode).collect(Collectors.toList()));
+
+        List<CompletableFuture<ChannelSendResult>> futures = channelsToAttempt.stream()
             .map(channel -> CompletableFuture.supplyAsync(
                 () -> sendToChannel(notification, channel), dispatchExecutor))
             .toList();
@@ -75,11 +92,15 @@ public class NotificationDispatcher {
         CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
             .join();
 
-        boolean anySuccess = futures.stream()
+        List<ChannelSendResult> currentResults = futures.stream()
             .map(CompletableFuture::join)
-            .anyMatch(Boolean::booleanValue);
+            .toList();
 
-        persistOutcome(notification, anySuccess);
+        for (ChannelSendResult result : currentResults) {
+            perChannelOutcomes.put(result.channelCode(), result.outcome());
+        }
+
+        persistOutcome(notification, perChannelOutcomes);
     }
 
     /**
@@ -124,41 +145,155 @@ public class NotificationDispatcher {
             .toList();
     }
 
-    private boolean sendToChannel(Notification notification, NotificationChannel channel) {
+    private ChannelSendResult sendToChannel(Notification notification, NotificationChannel channel) {
         String code = channel.getChannelCode();
         long startTime = System.currentTimeMillis();
         try {
-            channel.send(notification.getUserId(), notification.getTitle(), notification.getContent());
-            saveLog(notification.getId(), code, "SUCCESS", null, System.currentTimeMillis() - startTime);
-            log.info("[Dispatch] 渠道 {} 成功 -> 通知 {} 用户 {}", code, notification.getId(),
-                notification.getUserId());
-            return true;
+            NotificationChannel.SendResult sendResult = channel.sendWithResult(notification);
+            ChannelSendOutcome outcome = toChannelOutcome(sendResult);
+            saveLog(notification.getId(), code, logStatus(outcome), sessionDiagnostic(sendResult, outcome),
+                System.currentTimeMillis() - startTime);
+            log.info("[Dispatch] 渠道 {} send 正常返回，outcome={} -> 通知 {} 用户 {}", code, outcome,
+                notification.getId(), notification.getUserId());
+            if (sendResult.sessionBased()) {
+                log.info("[Dispatch] per-session outcomes: channel={}, attempted={}, delivered={}, failed={}, results={}",
+                    code, sendResult.attemptedSessions(), sendResult.deliveredSessions(),
+                    sendResult.failedSessions(), sendResult.sessionResults());
+            }
+            return new ChannelSendResult(code, outcome);
+        } catch (ChannelUnsupportedException channelUnsupported) {
+            // 不重抛: 渠道未接入真实 provider 不应被记为 SUCCESS；仅含 UNSUPPORTED 时终态，不单独触发重试。
+            saveLog(notification.getId(), code, "UNSUPPORTED", channelUnsupported.getMessage(),
+                System.currentTimeMillis() - startTime);
+            log.warn("[Dispatch] 渠道 {} 未配置真实投递实现 -> 通知 {}: {}", code, notification.getId(),
+                channelUnsupported.getMessage());
+            return new ChannelSendResult(code, ChannelSendOutcome.UNSUPPORTED);
         } catch (RuntimeException channelFailure) {
             // 不重抛: MQ 侧已有重试与 DLQ, 此处只如实记录
             saveLog(notification.getId(), code, "FAIL", channelFailure.getMessage(),
                 System.currentTimeMillis() - startTime);
             log.error("[Dispatch] 渠道 {} 失败 -> 通知 {}: {}", code, notification.getId(),
                 channelFailure.getMessage());
-            return false;
+            return new ChannelSendResult(code, ChannelSendOutcome.FAILED);
         }
+    }
+
+    private ChannelSendOutcome toChannelOutcome(NotificationChannel.SendResult sendResult) {
+        if (!sendResult.sessionBased()) {
+            return ChannelSendOutcome.SUCCESS;
+        }
+        int attempted = sendResult.attemptedSessions();
+        int delivered = sendResult.deliveredSessions();
+        if (attempted == 0) {
+            return ChannelSendOutcome.SKIPPED;
+        }
+        if (delivered == attempted) {
+            return ChannelSendOutcome.SUCCESS;
+        }
+        if (delivered == 0) {
+            return ChannelSendOutcome.FAILED;
+        }
+        return ChannelSendOutcome.PARTIAL;
+    }
+
+    private String sessionDiagnostic(NotificationChannel.SendResult sendResult, ChannelSendOutcome outcome) {
+        if (!sendResult.sessionBased() || outcome == ChannelSendOutcome.SUCCESS) {
+            return null;
+        }
+        return "attempted=" + sendResult.attemptedSessions()
+            + ", delivered=" + sendResult.deliveredSessions()
+            + ", failed=" + sendResult.failedSessions()
+            + ", results=" + sendResult.sessionResults();
+    }
+
+    private String logStatus(ChannelSendOutcome outcome) {
+        return switch (outcome) {
+            case SUCCESS -> "SUCCESS";
+            case FAILED -> "FAIL";
+            case UNSUPPORTED -> "UNSUPPORTED";
+            case PARTIAL -> "PARTIAL";
+            case SKIPPED -> "SKIPPED";
+        };
+    }
+
+    /** 从 append-only per-channel logs 恢复每个 channel 的最新结果。 */
+    private Map<String, ChannelSendOutcome> findPriorOutcomes(Long notificationId) {
+        List<NotificationLog> logs = logMapper.selectList(
+            new LambdaQueryWrapper<NotificationLog>()
+                .eq(NotificationLog::getNotificationId, notificationId)
+        );
+        if (logs == null || logs.isEmpty()) {
+            return new HashMap<>();
+        }
+
+        List<NotificationLog> ordered = logs.stream()
+            .filter(logEntry -> logEntry.getChannelCode() != null && !logEntry.getChannelCode().isBlank())
+            .sorted(Comparator.comparing(
+                NotificationLog::getId,
+                Comparator.nullsFirst(Long::compareTo)))
+            .toList();
+
+        Map<String, ChannelSendOutcome> priorOutcomes = new HashMap<>();
+        for (NotificationLog logEntry : ordered) {
+            ChannelSendOutcome outcome = mapLogOutcome(logEntry.getStatus());
+            if (outcome != null) {
+                priorOutcomes.put(logEntry.getChannelCode().trim(), outcome);
+            }
+        }
+        return priorOutcomes;
+    }
+
+    private ChannelSendOutcome mapLogOutcome(String status) {
+        if ("SUCCESS".equals(status)) {
+            return ChannelSendOutcome.SUCCESS;
+        }
+        if ("UNSUPPORTED".equals(status)) {
+            return ChannelSendOutcome.UNSUPPORTED;
+        }
+        if ("FAIL".equals(status)) {
+            return ChannelSendOutcome.FAILED;
+        }
+        if ("PARTIAL".equals(status)) {
+            return ChannelSendOutcome.PARTIAL;
+        }
+        if ("SKIPPED".equals(status)) {
+            return ChannelSendOutcome.SKIPPED;
+        }
+        return null;
+    }
+
+    private boolean shouldAttempt(ChannelSendOutcome priorOutcome) {
+        return priorOutcome == null || priorOutcome == ChannelSendOutcome.FAILED;
     }
 
     /**
      * 落库分发结果。
      *
-     * <p>部分渠道成功即视为分发完成 —— 用户已收到通知, 剩余渠道失败不应导致整条重投
-     * (否则会向已成功的渠道重复投递)。全部失败则保持可重投状态。</p>
+     * <p>已有 {@code SUCCESS} / {@code UNSUPPORTED} channel 不重复处理。
+     * 只要仍有可重试 {@code FAILED} channel 就保持可重投；
+     * 其余已处理 channel 保留历史 per-channel logs。仅含 {@code UNSUPPORTED} 时进入终态失败。</p>
      */
-    private void persistOutcome(Notification notification, boolean anySuccess) {
+    private void persistOutcome(Notification notification, Map<String, ChannelSendOutcome> outcomes) {
         Long id = notification.getId();
-        if (anySuccess) {
+        boolean anySuccess = outcomes.containsValue(ChannelSendOutcome.SUCCESS)
+            || outcomes.containsValue(ChannelSendOutcome.PARTIAL);
+        boolean retryableFailure = outcomes.containsValue(ChannelSendOutcome.FAILED);
+        if (retryableFailure) {
+            // 只重投 FAILED；SUCCESS / UNSUPPORTED channel 在重试时会被过滤掉。
+            dispatchMapper.releaseDispatchClaim(id);
+            log.warn("[Dispatch] 渠道失败, 退回待分发等待重试失败渠道: id={}", id);
+        } else if (anySuccess) {
+            // 所有可重试渠道已完成；不向已成功渠道重复发送。
             dispatchMapper.markDispatched(id);
             updateReadStatus(notification, NotificationStatus.SENT);
             log.info("[Dispatch] 分发完成: id={}", id);
+        } else if (!outcomes.isEmpty()) {
+            // 只剩 UNSUPPORTED / SKIPPED / terminal outcomes: 没有可重试 FAILED，终态失败交人工介入。
+            dispatchMapper.markDispatchFailed(id);
+            log.error("[Dispatch] 所有已选渠道均未完成投递，且无可重试失败渠道: id={}", id);
         } else {
-            // 全部渠道失败: 退回 PENDING 交由补扫任务重投
-            dispatchMapper.releaseDispatchClaim(id);
-            log.warn("[Dispatch] 全渠道失败, 退回待分发等待重试: id={}", id);
+            dispatchMapper.markDispatched(id);
+            log.info("[Dispatch] 无需投递，分发完成: id={}", id);
         }
     }
 
@@ -189,5 +324,18 @@ public class NotificationDispatcher {
     public boolean exhausted(Notification notification) {
         Integer attempts = notification.getDispatchAttempts();
         return attempts != null && attempts >= MAX_ATTEMPTS;
+    }
+
+    /** 单个 channel 的结果与 channel code。 */
+    private record ChannelSendResult(String channelCode, ChannelSendOutcome outcome) {
+    }
+
+    /** 单个 channel 的结果；UNSUPPORTED 与真实投递失败分开处理。 */
+    private enum ChannelSendOutcome {
+        SUCCESS,
+        FAILED,
+        UNSUPPORTED,
+        PARTIAL,
+        SKIPPED
     }
 }

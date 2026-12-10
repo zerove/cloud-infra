@@ -39,11 +39,11 @@ public interface NotificationDispatchMapper extends BaseMapper<Notification> {
         + "WHERE id = #{id} AND dispatch_status = #{expected}")
     int claimDispatch(@Param("id") Long id, @Param("expected") DispatchStatus expected);
 
-    /** 标记分发完成 (至少一个渠道投递成功)。 */
+    /** 标记分发完成 (没有可重试 FAILED channel)。 */
     @Update("UPDATE sys_notification SET dispatch_status = 2 WHERE id = #{id}")
     int markDispatched(@Param("id") Long id);
 
-    /** 标记分发失败且不再重试 (达到尝试上限, 转人工介入)。 */
+    /** 标记分发失败且不再重试 (达到尝试上限或渠道不支持, 转人工介入)。 */
     @Update("UPDATE sys_notification SET dispatch_status = 3 WHERE id = #{id}")
     int markDispatchFailed(@Param("id") Long id);
 

@@ -5,7 +5,6 @@ import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.cloudinfra.common.core.domain.PageQuery;
 import com.cloudinfra.common.core.domain.PageResult;
-import static com.cloudinfra.notification.ws.NotificationWebSocketHandler.pushToUser;
 import com.cloudinfra.api.notification.enums.DispatchStatus;
 import com.cloudinfra.api.notification.enums.NotificationStatus;
 import com.cloudinfra.notification.config.RabbitMQConfig;
@@ -39,7 +38,6 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.Collections;
-import java.util.Map;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -182,11 +180,8 @@ public class NotificationServiceImpl implements INotificationService {
         notification.setChannels(encodeChannels(request.channels()));
         notificationMapper.insert(notification);
 
-        // 7. 事务提交后投递到 MQ (渠道发送由消费者完成, 失败走 MQ 重试 + DLQ)
+        // 7. 事务提交后投递到 MQ; 各 requested channel (含 WebSocket) 由 dispatcher 统一处理
         registerDispatchAfterCommit(notification);
-
-        // 8. WebSocket 实时推送 (事务提交后, 用户即时收到通知)
-        registerWebSocketPushAfterCommit(notification);
     }
 
     /**
@@ -389,33 +384,5 @@ public class NotificationServiceImpl implements INotificationService {
                 new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(page, size),
                 wrapper);
         return p.getRecords();
-    }
-
-    /**
-     * 事务提交后 WebSocket 推送
-     * 通过 TransactionSynchronization 保证 DB 已持久化后再推, 避免幻读.
-     */
-    private void registerWebSocketPushAfterCommit(Notification notification) {
-        Map<String, Object> payload = Map.of(
-            "id", notification.getId(),
-            "type", notification.getType().name(),
-            "title", notification.getTitle(),
-            "content", notification.getContent(),
-            "status", notification.getStatus().name(),
-            "createTime", notification.getCreateTime() != null
-                ? notification.getCreateTime().toString() : ""
-        );
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(
-                new TransactionSynchronization() {
-                    @Override
-                    public void afterCommit() {
-                        pushToUser(notification.getUserId(), payload);
-                    }
-                });
-        } else {
-            // 无事务上下文 (异步调度), 直接推
-            pushToUser(notification.getUserId(), payload);
-        }
     }
 }
