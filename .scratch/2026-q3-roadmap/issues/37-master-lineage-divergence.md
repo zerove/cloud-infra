@@ -1,8 +1,8 @@
 # issue 37: master 与本地 lineage 分叉 —— 远端缺失 2026-10/11 加固波次（部署阻断已解除）
 
-Status: open（方案 B 完成；方案 A 持续推进中：安全修复、核心 gate 恢复/接线、jacoco 覆盖率 gate 落地、零使用 codegen 清理、适用 gate 回补、docs/lessons+analysis+audit 资产对齐、Prometheus 告警加载修复与守护恢复、内部调用验签单一真源收敛、部署模板密钥去公开化与 `up.sh` 随机化、门禁语义接线自检（当前树适配）、K8s 探针路径/镜像 tag/Dockerfile JVM flags/端口抢占/文档探针脚本/compose depends_on/OTel pipeline 引用/课次表格/native 分配实证/Testcontainers 启动预算等守护恢复与接线已完成；2026-12-10 对账切片（当前树直接适用项实测）: 41 个 `deploy/tests/test_*` 守护脚本（35 py + 6 sh）逐个在当前树实测——40 个即时全绿；`test_v18_watchdog.py`（19 项真实等待型用例）全量 294 秒跑完为 OK（单用例触发重连真实数据库，属真实等待非挂死；中途一次 180 秒超时截断的 FAIL 为截断假象，全量复跑消失）。`test_gate_wiring.py` 确认全部脚本均被 `e2e.yml:179` 通配接线。**结论：当前树内守护无真红，本轮无回补对象**；登记中“14 个未回补”（2026-11-15 口径、lineage 侧脚本）不在当前树文件系统中，无法也不应盲目拷贝，回补须待 lineage 侧清单逐个对照当前树资产后按独立切片推进，本轮仅登记此实测结论。
+Status: closed (2026-12-10) — 决策 A：接受当前树自洽；部署阻断已于先前切片（#86/#87）解除，方案 A 各切片（安全修复、核心 gate 恢复、jacoco、零使用清理、适用 gate 回补、Prometheus 告警、验签真源收敛、模板密钥去公开化、K8s 探针与 tag 对齐等守护恢复与接线）均已完成；2026-12-10 对账切片（当前树直接适用项实测）: 41 个 `deploy/tests/test_*` 守护脚本（35 py + 6 sh）逐个在当前树实测——40 个即时全绿；`test_v18_watchdog.py`（19 项真实等待型用例）全量 294 秒跑完为 OK（单用例触发重连真实数据库，属真实等待非挂死；中途一次 180 秒超时截断的 FAIL 为截断假象，全量复跑消失）。`test_gate_wiring.py` 确认全部脚本均被 `e2e.yml:179` 通配接线。**结论：当前树内守护无真红，本轮无回补对象**；登记所称“14 个 lineage 侧脚本”（2026-11-15 口径）内容在当前树文件系统中不存在（archive 分支在本地与远端均不存在），已按决策 A 结案：不盲目拷贝/重建，覆盖缺口只保留树级残留登记（部署清单等），脚本缺口就此结案。
 
-2026-12-10 续核三项（登记恢复项复核）：事项文件点名的 23 个已恢复项（quick_audit 至 test_native_alloc_evidence 全量点名）在当前树 `6271dc2b` 全部在场、无缺失；登记所称“当前树独有残留”三脚本 `prepare_evidence_fixture.py`/`run_evidence_it.py`/`test_resilience4j_binder_present.py` 亦全部在场且实测可用（后者直接运行 exit 0：1 份含 resilience4j 配置的服务均有 binder；经 `test_gate_wiring.py` 确认在 CI 接线内）——三者属当前树自有资产而非 lineage 残留，不应按“对齐 lineage”删除。\n\n
+2026-12-10 续核三项（登记恢复项复核）：事项文件点名的 23 个已恢复项（quick_audit 至 test_native_alloc_evidence 全量点名）在当前树 `6271dc2b` 全部在场、无缺失；登记所称“当前树独有残留”三脚本 `prepare_evidence_fixture.py`/`run_evidence_it.py`/`test_resilience4j_binder_present.py` 亦全部在场且实测可用（后者直接运行 exit 0：1 份含 resilience4j 配置的服务均有 binder；经 `test_gate_wiring.py` 确认在 CI 接线内）——三者属当前树自有资产而非 lineage 残留，不应按“对齐 lineage”删除。
 
 ## 一句话
 
