@@ -1,6 +1,6 @@
 # issue 37: master 与本地 lineage 分叉 —— 远端缺失 2026-10/11 加固波次（部署阻断已解除）
 
-Status: open（方案 B 完成；方案 A 持续推进中：安全修复、核心 gate 恢复/接线、jacoco 覆盖率 gate 落地、零使用 codegen 清理、适用 gate 回补、docs/lessons+analysis+audit 资产对齐、Prometheus 告警加载修复与守护恢复、内部调用验签单一真源收敛、部署模板密钥去公开化与 `up.sh` 随机化、门禁语义接线自检（当前树适配）、K8s 探针路径/镜像 tag/Dockerfile JVM flags/端口抢占/文档探针脚本/compose depends_on/OTel pipeline 引用/课次表格/native 分配实证/Testcontainers 启动预算等守护恢复与接线已完成；剩余门禁覆盖与其余文档/资产/配置收敛待推进）
+Status: open（方案 B 完成；方案 A 持续推进中：安全修复、核心 gate 恢复/接线、jacoco 覆盖率 gate 落地、零使用 codegen 清理、适用 gate 回补、docs/lessons+analysis+audit 资产对齐、Prometheus 告警加载修复与守护恢复、内部调用验签单一真源收敛、部署模板密钥去公开化与 `up.sh` 随机化、门禁语义接线自检（当前树适配）、K8s 探针路径/镜像 tag/Dockerfile JVM flags/端口抢占/文档探针脚本/compose depends_on/OTel pipeline 引用/课次表格/native 分配实证/Testcontainers 启动预算等守护恢复与接线已完成；2026-12-10 对账切片（当前树直接适用项实测）: 41 个 `deploy/tests/test_*` 守护脚本（35 py + 6 sh）逐个在当前树实测——40 个即时全绿；`test_v18_watchdog.py`（19 项真实等待型用例）全量 294 秒跑完为 OK（单用例触发重连真实数据库，属真实等待非挂死；中途一次 180 秒超时截断的 FAIL 为截断假象，全量复跑消失）。`test_gate_wiring.py` 确认全部脚本均被 `e2e.yml:179` 通配接线。**结论：当前树内守护无真红，本轮无回补对象**；登记中“14 个未回补”（2026-11-15 口径、lineage 侧脚本）不在当前树文件系统中，无法也不应盲目拷贝，回补须待 lineage 侧清单逐个对照当前树资产后按独立切片推进，本轮仅登记此实测结论。
 
 ## 一句话
 
