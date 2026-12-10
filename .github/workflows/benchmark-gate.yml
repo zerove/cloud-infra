@@ -27,7 +27,8 @@ jobs:
     name: Benchmark Performance Gate
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    if: contains(github.event.pull_request.labels.*.name, 'benchmark') || github.event.action == 'labeled'
+    # 事项38: 裸 `github.event.action == 'labeled'` 一度使任何标签事件（Dependabot 的 dependencies 等）都误触发本门禁，在无 Redis 的环境必然就绪超时红。唯一触发条件为含 `benchmark` 标签（守护: deploy/tests/test_benchmark_gate_trigger.py）
+    if: contains(github.event.pull_request.labels.*.name, 'benchmark')
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
