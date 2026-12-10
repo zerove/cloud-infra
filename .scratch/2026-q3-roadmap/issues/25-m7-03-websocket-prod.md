@@ -1,6 +1,7 @@
 # M7-03: WebSocket 生产化 (TLS + 心跳 + 鉴权)
 
 Status: in progress (2026-09-18，TLS 隔离组件集成验证完成，生产入口验收待补)
+**2026-12-10 决策 A / 进展更新**：**不新建 WebSocket nginx 第二路**——以网关直连 TLS 通道为生产唯一入口（网关经 `IdentityRequestWrapper` 透传鉴权头、心跳保活）。本事项其余生产化验收（浏览器兼容等）保留在 backlog，不因此关闭；此处仅登记「nginx 第二路不建」这一决策，防止后人重提。
 Priority: P1
 Owner: AI Agent
 Module: cloud-infra-modules/notification-service

@@ -1,7 +1,7 @@
 # 删除端点: 实现已就绪但未开放 —— 待产品契约决策
 
-Status: blocked (需产品决策)
-Priority: P2
+Status: closed (2026-12-10) — B 方案：开放硬删除端点
+Priority: P2 (闭)
 Owner: 待定 (需产品侧确认)
 Module: file-service
 Depends: 无 (技术调研已完成)
@@ -97,7 +97,29 @@ download version / history / search —— **均无 delete**。
 ## 若决定开放, 需要改什么（预估）
 
 1. `FileController` 新增端点 + `@PreAuthorize("@ss.hasPermi('file:file:remove')")`
-2. 新迁移脚本插入 `(25, '文件删除', 'file:file:remove', '/file/{fileId}', 'DELETE')`
+## 决策与落地结案（2026-12-10）
+
+**决策 B 落地**：开放硬删除端点（服务层已有语义：存储删除成功才被吞为已删、先删版本再删主行）。
+结案前实测现状与本文件上部「从未对外开放」的记载已不一致——端点与权限种子在后续代码基线清理中补齐：
+
+```
+端点    DELETE /file/{fileId} + file:file:remove（FileController，@PreAuthorize 已挂）
+种子    V19__add_file_remove_permission_seed.sql（id=44，ON CONFLICT DO NOTHING）；
+        任意授权可达：file 种子 V1-V3 既有 4 条 file 权限，V19 补 remove 一条
+网关    /file/** → cloud-infra-file-service（file-service.yaml）
+守卫    system-module ControllerAuthorizationTest（2026-09-30 起守护非 /internal/ 须 @PreAuthorize）
+集成    FileHttpFlowIntegrationTest.deleteEndpointRemovesFileOverHttp：有权限户上传→删除→再下载取不到原内容
+```
+
+事项正文上部的「新迁移脚本插入 `(25, ...)`」为决策前草案，已被 V19 实际落地取代
+（权限 id 44 非 25，路径 `/file/{fileId}` 与草案一致），不要据此再写迁移。
+
+**仍留的边角**（登记为后续项，不在本次闭口范围）：
+
+- 无权限户的删除拒绝用例（403）未在集成层写：既有同类拒绝已覆盖上传/搜索（`authenticatedUserWithoutPermissionGets403`），
+  删除端点的拒绝由同一套 `@PreAuthorize` 守护机制保证，但第五课要求「守护变红」对照，补用例时再做。
+- 「存储删除失败时不释放配额」的集成断言未写：实现顺序为先删存储、后清版本/主行/配额回收，
+  存储失败即抛异常中止（配额不回滚是通过顺序保证的），集成级断言待补时用存储 stub 注入失败。
 3. `ControllerAuthorizationTest` 守护（现有约定: 非 `/internal/` 端点必须有 `@PreAuthorize`）
 4. 集成测试: 权限拒绝 / 配额释放 / 版本清理 / 存储删除失败时不释放配额
 
