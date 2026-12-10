@@ -29,7 +29,7 @@ public class NotificationLog {
     private String channelCode;
 
     /**
-     * 发送状态: SUCCESS, FAIL, RETRYING
+     * 发送状态: SUCCESS, FAIL, UNSUPPORTED, PARTIAL, SKIPPED, RETRYING
      */
     private String status;
 

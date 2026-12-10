@@ -1,5 +1,6 @@
 package com.cloudinfra.notification.mq;
 
+import com.cloudinfra.api.notification.enums.DispatchStatus;
 import com.cloudinfra.notification.NotificationTestApplication;
 import com.cloudinfra.api.notification.enums.NotificationStatus;
 import com.cloudinfra.api.notification.enums.NotificationType;
@@ -9,6 +10,11 @@ import com.cloudinfra.notification.domain.NotificationRule;
 import com.cloudinfra.notification.mapper.NotificationLogMapper;
 import com.cloudinfra.notification.mapper.NotificationMapper;
 import com.cloudinfra.notification.mapper.NotificationRuleMapper;
+import com.cloudinfra.notification.ws.NotificationWebSocketHandler;
+import com.cloudinfra.notification.ws.WebSocketAuthConfigurator;
+import jakarta.websocket.CloseReason;
+import jakarta.websocket.RemoteEndpoint;
+import jakarta.websocket.Session;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,12 +34,19 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * 通知服务 MQ 集成测试（P1-R3 配套验证）。
@@ -102,6 +115,9 @@ class NotificationMqFlowIntegrationTest {
     @Autowired
     private org.springframework.amqp.rabbit.core.RabbitTemplate rabbitTemplate;
 
+    private NotificationWebSocketHandler webSocketHandler;
+    private Session webSocketSession;
+
     @Autowired
     private NotificationMapper notificationMapper;
 
@@ -118,6 +134,8 @@ class NotificationMqFlowIntegrationTest {
 
     @BeforeEach
     void setUp() {
+        webSocketHandler = new NotificationWebSocketHandler();
+        webSocketSession = null;
         // 清理数据与幂等键，保证用例隔离
         notificationMapper.delete(null);
         logMapper.delete(null);
@@ -134,6 +152,12 @@ class NotificationMqFlowIntegrationTest {
 
     @AfterEach
     void tearDown() {
+        if (webSocketSession != null) {
+            webSocketHandler.onClose(
+                webSocketSession,
+                new CloseReason(CloseReason.CloseCodes.NORMAL_CLOSURE, "test cleanup")
+            );
+        }
         notificationMapper.delete(null);
         logMapper.delete(null);
         ruleMapper.delete(null);
@@ -157,10 +181,28 @@ class NotificationMqFlowIntegrationTest {
         return r;
     }
 
+    private RemoteEndpoint.Basic registerActiveWebSocketSession(Long userId, String sessionId) {
+        Session session = mock(Session.class);
+        RemoteEndpoint.Basic remote = mock(RemoteEndpoint.Basic.class);
+        Map<String, Object> userProperties = new HashMap<>();
+        userProperties.put(WebSocketAuthConfigurator.USER_ID_PROPERTY, String.valueOf(userId));
+
+        when(session.isOpen()).thenReturn(true);
+        when(session.getId()).thenReturn(sessionId);
+        when(session.getBasicRemote()).thenReturn(remote);
+        when(session.getUserProperties()).thenReturn(userProperties);
+
+        webSocketSession = session;
+        webSocketHandler.onOpen(session);
+        clearInvocations(remote);
+        return remote;
+    }
+
     @Test
-    void telemetryHittingRuleCreatesAlertNotificationAndLogs() {
-        // Given: device-100 配置温度 > 80 告警规则，指向用户 42
+    void telemetryHittingRuleCreatesAlertNotificationAndLogs() throws Exception {
+        // Given: device-100 配置温度 > 80 告警规则，指向用户 42；用户有一个 active session
         ruleMapper.insert(rule("device-100", "temperature", ">", 80.0, 42L));
+        RemoteEndpoint.Basic remote = registerActiveWebSocketSession(42L, "test-ws-session");
 
         // When: 发送命中规则的遥测消息到真实队列
         rabbitTemplate.convertAndSend(TELEMETRY_QUEUE,
@@ -174,12 +216,55 @@ class NotificationMqFlowIntegrationTest {
             assertThat(n.getUserId()).isEqualTo(42L);
             assertThat(n.getType()).isEqualTo(NotificationType.ALERT);
             assertThat(n.getStatus()).isEqualTo(NotificationStatus.SENT);
+            assertThat(n.getDispatchStatus()).isEqualTo(DispatchStatus.DISPATCHED);
         });
 
         await().atMost(10, TimeUnit.SECONDS).untilAsserted(() -> {
             List<NotificationLog> logs = logMapper.selectList(null);
             assertThat(logs).isNotEmpty();
-            assertThat(logs.get(0).getStatus()).isEqualTo("SUCCESS");
+            assertThat(logs)
+                .anyMatch(log -> "websocket".equals(log.getChannelCode()) && "SUCCESS".equals(log.getStatus()));
+            assertThat(logs)
+                .anyMatch(log -> "email".equals(log.getChannelCode()) && "UNSUPPORTED".equals(log.getStatus()));
+            assertThat(logs)
+                .anyMatch(log -> "sms".equals(log.getChannelCode()) && "UNSUPPORTED".equals(log.getStatus()));
+            assertThat(logs)
+                .noneMatch(log -> ("email".equals(log.getChannelCode()) || "sms".equals(log.getChannelCode()))
+                    && "SUCCESS".equals(log.getStatus()));
+            verify(remote).sendText(anyString());
+        });
+    }
+
+    @Test
+    void telemetryHittingRuleWithoutActiveSessionDoesNotClaimSent() {
+        // Given: 告警规则存在，但目标用户没有任何 active session
+        ruleMapper.insert(rule("device-101", "temperature", ">", 80.0, 43L));
+
+        // When
+        rabbitTemplate.convertAndSend(TELEMETRY_QUEUE,
+                telemetry("msg-hit-no-session", "device-101", "temperature", 95.5));
+
+        // Then: in-app notification 已持久化，但没有任何假造的 SENT / SUCCESS
+        await().atMost(30, TimeUnit.SECONDS).untilAsserted(() -> {
+            List<Notification> notifications = notificationMapper.selectList(null);
+            assertThat(notifications).hasSize(1);
+            Notification n = notifications.get(0);
+            assertThat(n.getUserId()).isEqualTo(43L);
+            assertThat(n.getType()).isEqualTo(NotificationType.ALERT);
+            assertThat(n.getStatus()).isEqualTo(NotificationStatus.UNREAD);
+            assertThat(n.getDispatchStatus()).isEqualTo(DispatchStatus.FAILED);
+        });
+
+        await().atMost(10, TimeUnit.SECONDS).untilAsserted(() -> {
+            List<NotificationLog> logs = logMapper.selectList(null);
+            assertThat(logs).isNotEmpty();
+            assertThat(logs)
+                .anyMatch(log -> "websocket".equals(log.getChannelCode()) && "SKIPPED".equals(log.getStatus()));
+            assertThat(logs)
+                .anyMatch(log -> "email".equals(log.getChannelCode()) && "UNSUPPORTED".equals(log.getStatus()));
+            assertThat(logs)
+                .anyMatch(log -> "sms".equals(log.getChannelCode()) && "UNSUPPORTED".equals(log.getStatus()));
+            assertThat(logs).noneMatch(log -> "SUCCESS".equals(log.getStatus()));
         });
     }
 

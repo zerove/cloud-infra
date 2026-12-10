@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * 通知渠道测试 - 覆盖三个内置渠道实现与接口默认方法
@@ -14,23 +15,25 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 class NotificationChannelTest {
 
     @Test
-    void smsChannel_shouldExposeCodePriorityAndDefaults() {
+    void smsChannel_shouldExposeCodePriorityAndRejectUnsupportedSend() {
         SmsChannel channel = new SmsChannel();
 
         assertThat(channel.getChannelCode()).isEqualTo("sms");
         assertThat(channel.getPriority()).isEqualTo(10);
         assertThat(channel.supportsHtml()).isFalse();
-        assertThatCode(() -> channel.send(1L, "标题", "内容")).doesNotThrowAnyException();
+        assertThatThrownBy(() -> channel.send(1L, "标题", "内容"))
+            .isInstanceOf(ChannelUnsupportedException.class);
     }
 
     @Test
-    void emailChannel_shouldExposeCodePriorityAndDefaults() {
+    void emailChannel_shouldExposeCodePriorityAndRejectUnsupportedSend() {
         EmailChannel channel = new EmailChannel();
 
         assertThat(channel.getChannelCode()).isEqualTo("email");
         assertThat(channel.getPriority()).isEqualTo(20);
         assertThat(channel.supportsHtml()).isTrue();
-        assertThatCode(() -> channel.send(1L, "标题", "内容")).doesNotThrowAnyException();
+        assertThatThrownBy(() -> channel.send(1L, "标题", "内容"))
+            .isInstanceOf(ChannelUnsupportedException.class);
     }
 
     @Test
