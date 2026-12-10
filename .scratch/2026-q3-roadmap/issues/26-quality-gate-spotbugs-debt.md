@@ -1,6 +1,6 @@
 # 质量门存量清理: SpotBugs 剩余业务模块
 
-Status: open
+Status: closed（2026-12-10 五模块实测全零）
 Priority: P2
 Owner: AI Agent
 Module: cloud-infra-auth / file-service / notification-service / search-service / system-module
@@ -54,6 +54,17 @@ Depends: 无
 
 - 性能压测、运行时验收
 - M7-04 CDC / M7-05 模板市场 / M7-06 编辑器插件
+
+## 关闭记录（2026-12-10 实测，JDK 25，离线）
+
+开工先全仓复测推翻 2026-09-29 盘点：五模块 SpotBugs 全部为 0，无任何代码修改即满足验收 1/2/4；逐项核对登记结论：
+
+- `auth`：`LoginUser`/`SecurityUser` 均已有 `serialVersionUID`；`SecurityUser` 相等性维持 09-29 核实结论（父类 `User` 已按用户名实现 `equals`/`hashCode`，且未被用作键）——明确结论：**不需要补实现**，非静默忽略；`SysLoginService` 的冗余 `passwordEncoder` 字段已不存在（密码校验委托 `AuthenticationManager`）
+- `file-service`：登记三项均已消除——`levelRank` 已加 `Locale.ROOT`、`FileServiceImpl` 无裸 `RuntimeException`、`MinioStorageStrategy` 无过宽 catch 命中
+- `notification` / `search`：实测为 0（09-29 未盘点项）
+- `system-module`：实测为 0。注：其测试编译曾因本地仓底座 jar 停留在 11-27（早于 12-01 源码新增 `STARTUP_TIMEOUT`）报错，重装底座后单测 131 项全绿，属本地环境问题非代码缺陷
+- 验收 3（单测 0 失败）：auth 27、file、notification、search、system 131 逐模块复跑全绿（search 1 项跳过为既有）
+- 持续集成接线：`.github/workflows/ci.yml:119` 质量门禁作业本来就执行 `mvn checkstyle:check spotbugs:check pmd:check` 全模块，本次清零由该门禁持续守护，无需新工作
 
 ## 关联
 
