@@ -74,7 +74,7 @@ async def get_token():
 async def send_notification(token, user_id, title, content):
     body = json.dumps({
         "userId": user_id, "title": title, "content": content,
-        "type": "SYSTEM", "channels": ["inApp"]
+        "type": "SYSTEM", "channels": ["websocket"]
     }).encode()
     req = urllib.request.Request("http://localhost:9000/notification/send",
                                   data=body,
