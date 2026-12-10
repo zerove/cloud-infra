@@ -1,6 +1,6 @@
 # 基准门禁触发条件缺陷: 无标签的 Dependabot 合并请求被误触发必红
 
-Status: open
+Status: closed（2026-12-10 已修复并合入）
 Priority: P3
 Owner: 待定
 Module: .github/workflows/benchmark-gate.yml
@@ -36,6 +36,8 @@ if: contains(github.event.pull_request.labels.*.name, 'benchmark') || github.eve
 ## 处置
 
 - #161 已于 2026-12-10 直接合并（合并提交 `7575155c`），合并请求内附说明评论
-- 本缺陷登记为待修项：修复需改工作流触发条件（去掉裸 `labeled` 或限定标签名），
-  并加守护（例如对无 benchmark 标签的 Dependabot 合并请求断言该作业被跳过）
-- 改工作流属持续集成配置变更，须单独成拉取请求评审，不与业务改动混做
+- **已修复（2026-12-10，拉取请求 #163，合并提交 `5a8dae2f`）**:
+  - `.github/workflows/benchmark-gate.yml` 作业 `if` 删除裸 `github.event.action == 'labeled'` 旁路，仅认 `contains(github.event.pull_request.labels.*.name, 'benchmark')`；触发类型 `opened/synchronize/labeled` 不变，故后续加标签仍可触发
+  - **端到端证据**: #163 本身不带 `benchmark` 标签，Benchmark Performance Gate 显示 **skipping**（此前同一形态连续 4 次 failure）；必跑三项（质量门禁、单测集成、端到端验证 14m7s）全部 pass
+  - 守护: 新增 `deploy/tests/test_benchmark_gate_trigger.py`（精确等值匹配 + 旁路/子串匹配检测），由 `e2e.yml` 的 Gate self-tests 通配接线；本地正向 PASS、负向注入裸 `labeled` 后退出码 1、还原 PASS；`test_gate_wiring.py` 确认已接线
+- 改工作流属持续集成配置变更，须单独成拉取请求评审，不与业务改动混做（本次已遵守）
