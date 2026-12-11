@@ -2,7 +2,7 @@
 
 nacos:
   enabled: true
-  image: nacos/nacos-server:2.3.2
+  image: nacos/nacos-server:3.2.3
   replicas: 1
   mode: standalone
   authEnabled: false

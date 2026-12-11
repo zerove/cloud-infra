@@ -63,6 +63,8 @@
         <!-- 测试分离控制：单测走 surefire，集成测试走 failsafe -->
         <skipUnitTests>false</skipUnitTests>
         <skipITs>true</skipITs>
+        <!-- 三静态门禁 (checkstyle/spotbugs/pmd) 跳过开关, 默认不跳; 仅本地快检时传 -DskipStaticGates=true, CI 不传 -->
+        <skipStaticGates>false</skipStaticGates>
 
         <!--
           JaCoCo prepare-agent 把 agent 参数写入 `argLine` 属性。
@@ -450,6 +452,47 @@
                     </execution>
                 </executions>
             </plugin>
+            <!-- 2026-12-11: 三静态门禁绑定默认生命周期 verify 阶段。
+                 此前仅 CI 显式调用 check 目标, 本地 mvn verify 是盲区 (并行分析梯队二第4项)。
+                 跳过开关: -DskipStaticGates=true (仅本地快检, CI 不传此参)。
+                 checkstyle 的 check 目标默认绑 validate, spotbugs 的 check 默认绑 verify,
+                 pmd 的 check 默认绑 verify; 此处统一显式绑 verify 以固化口径。 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-checkstyle-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>checkstyle-verify</id>
+                        <phase>verify</phase>
+                        <goals><goal>check</goal></goals>
+                        <configuration><skip>${skipStaticGates}</skip></configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>com.github.spotbugs</groupId>
+                <artifactId>spotbugs-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>spotbugs-verify</id>
+                        <phase>verify</phase>
+                        <goals><goal>check</goal></goals>
+                        <configuration><skip>${skipStaticGates}</skip></configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-pmd-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>pmd-verify</id>
+                        <phase>verify</phase>
+                        <goals><goal>check</goal></goals>
+                        <configuration><skip>${skipStaticGates}</skip></configuration>
+                    </execution>
+                </executions>
+            </plugin>
         </plugins>
         <pluginManagement>
             <plugins>
@@ -538,6 +581,10 @@
                     <configuration>
                         <failOnViolation>true</failOnViolation>
                         <includeTests>false</includeTests>
+                        <!-- 2026-12-11: 单线程执行时规则遍历在 hashSet 构造文件上栈溢出 (ConstructorCall 规则),
+                             改多线程 (threads=0 自动) 并以 analysisCache + linkXRef 关痛点;
+                             栈内存经 MAVEN_OPTS 的 -Xss 应对 (CI/本机默认 1m 不足则需在运行环境调大)。 -->
+                        <threads>0</threads>
                         <rulesets>
                             <ruleset>${maven.multiModuleProjectDirectory}/pmd-ruleset.xml</ruleset>
                         </rulesets>
