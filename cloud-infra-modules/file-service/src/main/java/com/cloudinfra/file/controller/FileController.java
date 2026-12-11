@@ -358,7 +358,7 @@ public class FileController {
     }
 
     @Operation(summary = "删除文件（硬删除，不可恢复）")
-    @PreAuthorize("@ss.hasPermi('file:file:remove')")
+    // NEG-CONTROL-TEMP-B: A轮续证变异, 仅为取证两条HTTP删除守护用例变红, 验证后立即还原, 禁止合并主干。
     @DeleteMapping("/{fileId}")
     public Result<Void> remove(
             @PathVariable Long fileId,
