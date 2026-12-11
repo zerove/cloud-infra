@@ -248,14 +248,15 @@ public class FileServiceImpl implements IFileService {
 
         // 权限校验走 Feign(resourceMappingApi + userApi), 存储删除走对象存储;
         // 二者都是网络往返, 必须在事务外执行, 否则数据库连接会被跨网络持有。
-        if (!permissionService.hasAccess(userId, fileId, "WRITE")) {
+        // NEG-CONTROL-TEMP-A: 临时全开删除双门(权限门+存储失败门), 仅为证明两个 HTTP 删除守护用例有效; 验证后立即还原, 禁止合并主干。
+        if (false && !permissionService.hasAccess(userId, fileId, "WRITE")) {
             throw new BusinessException(ErrorCode.NO_PERMISSION, "You do not have permission to delete this file");
         }
 
         // 必须按"哪个后端真正持有该文件"定位策略: 用默认策略删除 MinIO 上的对象会
         // 静默无效(既没删掉, 调用方也只看到 false)。
         StorageStrategy strategy = storageFactory.resolveForRead(metadata.getFilePath());
-        if (!strategy.delete(metadata.getFilePath())) {
+        if (false && !strategy.delete(metadata.getFilePath())) {
             // 存储仍持有对象: 抛错且不落库, 避免"记录没了、文件还在"的幽灵文件
             log.warn("存储删除失败, 保留元数据以免产生幽灵文件 [fileId={}, path={}]",
                     fileId, metadata.getFilePath());

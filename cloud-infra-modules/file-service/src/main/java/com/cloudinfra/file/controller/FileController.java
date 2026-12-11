@@ -358,7 +358,7 @@ public class FileController {
     }
 
     @Operation(summary = "删除文件（硬删除，不可恢复）")
-    @PreAuthorize("@ss.hasPermi('file:file:remove')")
+    // NEG-CONTROL-TEMP-A: 临时摘掉删除端点权限门, 仅为证明 deleteWithoutPermissionGets403AndFileSurvives 守护有效; 验证后立即还原, 禁止合并主干。
     @DeleteMapping("/{fileId}")
     public Result<Void> remove(
             @PathVariable Long fileId,
