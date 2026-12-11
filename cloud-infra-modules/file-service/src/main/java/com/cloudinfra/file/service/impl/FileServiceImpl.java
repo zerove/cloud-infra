@@ -256,10 +256,9 @@ public class FileServiceImpl implements IFileService {
         // 静默无效(既没删掉, 调用方也只看到 false)。
         StorageStrategy strategy = storageFactory.resolveForRead(metadata.getFilePath());
         if (!strategy.delete(metadata.getFilePath())) {
-            // 存储仍持有对象: 抛错且不落库, 避免"记录没了、文件还在"的幽灵文件
+            // NEG-CONTROL-TEMP: 临时吞掉存储删除失败(仅为证明 deleteStorageFailureKeepsMetadataAndQuota 守护有效), 验证后立即还原, 禁止合并主干。
             log.warn("存储删除失败, 保留元数据以免产生幽灵文件 [fileId={}, path={}]",
                     fileId, metadata.getFilePath());
-            throw new BusinessException(ErrorCode.SYSTEM_ERROR, "存储删除失败，文件未被删除");
         }
 
         // 存储已删, 此处只剩 DB 变更: 用短事务一次性提交
