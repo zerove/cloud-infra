@@ -28,14 +28,17 @@ This document serves as the master tracking list for the `cloud-infra` project, 
 
 | 能力 | 代码量 | 业务引用 | 判定 |
 |---|---|---|---|
-| M6-01 多租户 | ~400 行 | **10 文件** (9 Mapper + 网关 `X-Tenant-Id`) | 🟢 (2026-10-01 升级, 见下) |
-| M6-02 幂等框架 | ~500 行 | **0** (唯一引用已移除, 仅存注释) | ⚪ |
-| M6-03 Outbox | 767 行 | **0** | ⚪ |
+| M6-01 多租户 | ~400 行 | **12 文件** (2026-12-11 并行分析实测类级 `@TenantFilter` 12 处, 部署三服务开关为真) | 🟢 (2026-10-01 升级, 见下) |
+| M6-02 幂等框架 | ~500 行 | **1** (`NotificationController.send` 的 `@Idempotent(REJECT)`, 部署开关为真; 升格证据待补, 仍 ⚪) | ⚪ |
+| M6-03 Outbox | 已删 | **0** (框架代码已删, V21 迁移删除事件表) | ⛔ 已处置 |
 | M6-04 编排引擎 | 764 行 | **0** | ⚪ |
 | M6-05 OpenAPI | ~300 行 | **0** | ⚪ |
-| M7-02 gRPC | 345 行 | 1 (仅 system-module, 默认关闭) | ⚪ |
+| M6-06 Dashboard | 面板文件在场 | **0** (无业务引用证据) | ⚪ |
+| M7-01 SkyWalking | 部署态注入在场 | 6 模块 (段数据运行时证据未证实) | ⚠️ |
+| M7-02 gRPC | 345 行 | 1 (仅 system-module, 默认关闭) | ⛔ 冻结 |
+| M7-03 WebSocket | 组件完成 | notification-service (生产入口未验收, 见事项 25) | ⚠️ |
 
-**达成率 1/6**（M6-01 于 2026-10-01 从"部署态无效"转为真正生效，见下节）。
+**双口径 (2026-12-11 并行分析复核)**: 传统口径条目近全绿; 按完成定义口径, M6/M7 共 12 项中 🟢 真实完成 **1** 项 (M6-01), ⚪ 未启用 4 项, ⚠️ 部分证实 2 项, ⛔ 冻结或已删 5 项。此前单写的「1/6」仅指 M6 六项分母, 与 M7 并表统计不一致, 自此以本表双口径为准。
 
 ### ✅ M6-01 于 2026-10-01 从 ⚠️ 升为 🟢
 
@@ -326,7 +329,8 @@ codegen 部分已于 2026-09-29 降级为 `⚪` 可选开发工具 (仅 1 张表
 - [x] 🟢 **M7-01 SkyWalking 默认开启** (commit 937e3de): 6 Dockerfile `COPY --from=apache/skywalking-java-agent` + `ENTRYPOINT ["/app/agent-entrypoint.sh"]` 注入 `-javaagent` + compose 6 业务模块加 SW env + depends_on cloud-skywalking-oap
   - ✅ **2026-09-29 复核**: agent 确实打进镜像且 entrypoint 生效, 非仅设环境变量
 - [x] 🟢 **M6-01 Phase D Dockerfile 路径修复** (commit 0f1e169, 验证 commit 66ec01a): 6 Dockerfile `COPY deploy/...` 路径 + compose build context `..` 修复, `./deploy/up.sh --full` 可成功 build 镜像
-- [x] 🟢 **M7-03 WebSocket 鉴权改造** (commits 6c20099 + 6c30458): Phase A Filter + Configurator 协同 (解决 tyrus 2.2 + jwaa 2.2 HandshakeResponse 缺失) + 7 测试; Phase B TLS 配置 (PKCS12 keystore + Nginx wss:// 终止 + 证书生成脚本); 文档 ARCHITECTURE.md §5
+- [x] ⚠️ **M7-03 WebSocket 鉴权改造** (commits 6c20099 + 6c30458): Phase A Filter + Configurator 协同 (解决 tyrus 2.2 + jwaa 2.2 HandshakeResponse 缺失) + 7 测试; Phase B TLS 配置 (PKCS12 keystore + Nginx wss:// 终止 + 证书生成脚本); 文档 ARCHITECTURE.md §5
+  - **2026-12-11 对账降级**: 组件与握手鉴权已闭环, 但生产入口路径未定版且无真实消费者验收 (事项 25 in progress), 按完成定义不得标记整体完成, 与下方收尾段「M7-03 不应整体关闭」统一
 - [x] ⚠️ **M7-08 通知分发可靠性** (issue 27 决策 2, 2026-09-29): 修复分发进程崩溃即永久丢失、渠道失败无重试、状态无法区分"从未分发"与"已分发但未读"三个真实缺陷
   - **2026-09-30 审计更正**: 该修复的兜底一环 `NotificationDispatchRecoveryTask` 是 `@Scheduled(cron="0 * * * * *")`,
     而全仓缺 `@EnableScheduling` —— **补扫从未执行过一次**。也就是说"崩溃后 DISPATCHING 行永久滞留"这一原缺陷
