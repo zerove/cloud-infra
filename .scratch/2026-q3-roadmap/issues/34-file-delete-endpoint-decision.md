@@ -134,6 +134,12 @@ download version / history / search —— **均无 delete**。
   属变异系统性副作用、不作被检语义结论。边界更正：集成阶段与单测同属一个 CI 作业后续步骤，
   单测红即终止集成步骤，故两条新 HTTP 用例仍未取得「变异后变红」的直接证据；将来取证须用
   跳过单测只跑 failsafe 的定向命令，或在独立作业中执行。主干未受影响（取证分支已删除）。
+- 负向对照续证（2026-12-11，取证 PR #173 已关闭未合并，运行 `48783529436`）：同双门变异重放，
+  取证分支内给 CI 打包与集成两步加 `if: always()` 使集成阶段在单测红后仍执行；
+  failsafe 日志中两条新 HTTP 用例直接变红——`deleteWithoutPermissionGets403AndFileSurvives`
+  第 457 行断言 `$success=false`（实得 true）、`deleteStorageFailureKeepsMetadataAndQuota`
+  第 508 行同断言失败（实得 true）。**HTTP 层证据缺口至此关闭**；上两行「未取得直接证据」为当时
+  如实记录，保留作变迁痕迹，不再代表当前状态。主干 `ci.yml` 未改（`if: always()` 仅存在于已删除的取证分支）。
 3. `ControllerAuthorizationTest` 守护（现有约定: 非 `/internal/` 端点必须有 `@PreAuthorize`）
 4. 集成测试: 权限拒绝 / 配额释放 / 版本清理 / 存储删除失败时不释放配额
 
