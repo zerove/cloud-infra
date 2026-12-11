@@ -210,14 +210,15 @@ else
 fi
 
 echo "==== 站 3: 关键过滤器 order 与信任链（TCF < HAF, 负向对照）===="
-# 守护判据: 两端都无显式 order 的同时被忽略... 不, 是两端的 order 字面量**都非空**才能 PASS。
-# TCF 有 order 且 HAF 无 order => 绿。任一方缺失 => 红。
+# 守护判据 (2026-12-11 并行分析纠正): 两端都必须有显式 order 且 TCF < HAF 才判绿。
+# 任一端缺失 => 存疑红: 无显式 order 靠容器默认序是无声假设, 不得判绿
+# (此前判据把"HAF 无 order"当通过条件, 与 AGENTS.md 站 3 口径冲突而长期假绿)。
 tcf_v=$(extract_order "$REPO/cloud-infra-common/src/main/java/com/cloudinfra/common/core/tenant/TenantContextFilter.java")
 haf_v=$(extract_order "$REPO/cloud-infra-framework/framework-security/src/main/java/com/cloudinfra/framework/security/filter/HeaderAuthenticationFilter.java")
-if [[ -n "$tcf_v" ]] && [[ -z "$haf_v" ]]; then
-  echo "PASS TCF order=$tcf_v (无显式 order) 与 HAF 无 order => 信任链绿。"
+if [[ -n "$tcf_v" && -n "$haf_v" ]] && [[ "$tcf_v" -lt "$haf_v" ]]; then
+  echo "PASS TCF order=$tcf_v < HAF order=$haf_v => 信任链绿。"
 else
-  echo "FAIL TCF='$tcf_v' HAF='$haf_v'; 任一方缺失 => 信任链红"; fail=$((fail+1)); fail_lines+=("站 3: trust chain")
+  echo "FAIL TCF='$tcf_v' HAF='$haf_v'; 两端显式 order 缺失或 TCF 不小于 HAF => 存疑红"; fail=$((fail+1)); fail_lines+=("站 3: trust chain")
 fi
 
 echo ""
