@@ -57,12 +57,28 @@ def configs_with_resilience4j():
 
 
 def has_binder(module: str) -> bool:
-    proc = subprocess.run(
-        ["mvn", "-o", "dependency:tree", "-pl", module,
-         "-Dincludes=io.github.resilience4j"],
-        cwd=ROOT, capture_output=True, text=True, timeout=600,
-    )
-    return bool(BINDER.search(proc.stdout + proc.stderr))
+    # 先离线后在线: E2E 在 Cache Maven packages 恢复前跑本自测, 且“Gate self-tests”
+    # 步位于 Guard ES 步之后——缓存冷时离线依赖树必然失败且输出为空, 会把探针
+    # 失效误判成“无 binder”(2026-12-11 分支运行 48850756466 即此形态: 本地 warm
+    # 缓存下依赖树含 resilience4j-spring-boot4, 该步却在 system-module 上判红)。
+    # 在线重跑区分“依赖树取不到”与“取到了但没有 binder”, 且失败时打印退出码与
+    # 输出尾部, 不再静默吞掉。
+    for offline in (True, False):
+        cmd = ["mvn"] + (["-o"] if offline else []) + [
+            "dependency:tree", "-pl", module,
+            "-Dincludes=io.github.resilience4j",
+        ]
+        proc = subprocess.run(cmd, cwd=ROOT, capture_output=True,
+                              text=True, timeout=600)
+        found = bool(BINDER.search(proc.stdout + proc.stderr))
+        if found:
+            return True
+        if proc.returncode == 0 and "BUILD SUCCESS" in proc.stdout + proc.stderr:
+            return False  # 树取成功且确无 binder: 真阳性
+        tail = (proc.stdout + proc.stderr).strip().splitlines()[-3:]
+        print(f"INFO {module} offline={offline} 依赖树失败 "
+              f"(exit={proc.returncode}): {' | '.join(tail)}", file=sys.stderr)
+    return False
 
 
 def main() -> int:
