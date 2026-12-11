@@ -1,6 +1,8 @@
 package com.cloudinfra.file;
 
 import com.cloudinfra.common.core.domain.model.LoginUser;
+import com.cloudinfra.file.service.StorageStrategy;
+import com.cloudinfra.file.service.strategy.LocalStorageStrategy;
 import com.cloudinfra.test.BaseIntegrationTest;
 import com.cloudinfra.framework.mybatis.config.MybatisPlusConfig;
 import jakarta.servlet.FilterChain;
@@ -50,8 +52,11 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -74,7 +79,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, classes = {
         FileHttpFlowIntegrationTest.FileTestApplication.class,
-        FileHttpFlowIntegrationTest.TestHeaderAuthConfig.class
+        FileHttpFlowIntegrationTest.TestHeaderAuthConfig.class,
+        FileHttpFlowIntegrationTest.FailingDeleteStorageConfig.class
 }, properties = {
         "spring.cloud.nacos.config.enabled=false",
         "spring.cloud.nacos.discovery.enabled=false",
@@ -86,6 +92,44 @@ public class FileHttpFlowIntegrationTest extends BaseIntegrationTest {
     /** 用户 1：持全量 file:file:* 权限的上传者；用户 2：已认证但无任何文件权限 */
     static final String USER_WITH_PERM_ID = "1";
     static final String USER_NO_PERM_ID = "2";
+
+    /**
+     * 存储失败注入开关：置 true 时本类内替身策略的 delete() 恒返回 false。
+     * 默认 false，替身策略直通真实 LocalStorageStrategy，不改变既有用例行为；
+     * 仅 {@code deleteStorageFailureKeepsMetadataAndQuota} 用例置位并在 finally 复位。
+     */
+    static final AtomicBoolean FAIL_NEXT_STORAGE_DELETE = new AtomicBoolean(false);
+
+    /**
+     * 删除失败注入替身：继承真实本地存储策略、仅覆写 delete() 注入失败。
+     * 其余方法（含 @Value 注入的 baseDir）直通父类，不另持 delegate。
+     * 经 @Primary 覆盖 localStorageStrategy bean 名（StorageFactory 按 Map 键
+     * "localStorageStrategy" 路由，替身必须占该键，否则假注入）。
+     */
+    static class FailingDeleteStorageStrategy extends LocalStorageStrategy {
+        @Override
+        public boolean delete(String path) {
+            if (FAIL_NEXT_STORAGE_DELETE.get()) {
+                return false;
+            }
+            return super.delete(path);
+        }
+    }
+
+    /**
+     * 存储失败注入装配：用替身策略以 @Primary 占 localStorageStrategy 键位。
+     * 刻意不做组件扫描（普通类 + @Bean 方法，bean 名即 localStorageStrategy），
+     * 避免被 FileTestApplication 的 com.cloudinfra.file 扫描误扫为生产 bean
+     * （同本类 TestHeaderAuthConfig 手法）。
+     */
+    @org.springframework.context.annotation.Configuration
+    static class FailingDeleteStorageConfig {
+        @Bean(name = "localStorageStrategy")
+        @Primary
+        public StorageStrategy failingDeleteStorageStrategy() {
+            return new FailingDeleteStorageStrategy();
+        }
+    }
 
     private static final Set<String> FILE_PERMS = Set.of(
             "file:file:upload", "file:file:update", "file:file:download",
@@ -316,14 +360,170 @@ public class FileHttpFlowIntegrationTest extends BaseIntegrationTest {
     }
 
     private MultipartBodyBuilder textFile(String name) {
+        return textFile(name, name);
+    }
+
+    private MultipartBodyBuilder textFile(String name, String contentSuffix) {
         MultipartBodyBuilder builder = new MultipartBodyBuilder();
-        builder.part("file", new ByteArrayResource(("integration-test-content-" + name).getBytes()) {
+        builder.part("file", new ByteArrayResource(
+                ("integration-test-content-" + contentSuffix).getBytes(java.nio.charset.StandardCharsets.UTF_8)) {
             @Override
             public String getFilename() {
                 return name;
             }
         });
         return builder;
+    }
+
+    /** 独立事务读配额用量（HTTP 在服务端线程写，本测试线程的事务隔离不可见）。 */
+    private long quotaUsedOf(long userId) {
+        org.springframework.transaction.support.DefaultTransactionDefinition def =
+                new org.springframework.transaction.support.DefaultTransactionDefinition();
+        def.setPropagationBehavior(
+                org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        TransactionTemplate txTemplate = new TransactionTemplate(transactionManager, def);
+        return txTemplate.execute(status -> {
+            org.springframework.jdbc.core.JdbcTemplate jdbc =
+                    new org.springframework.jdbc.core.JdbcTemplate(dataSource);
+            Long used = jdbc.queryForObject(
+                    "SELECT used_size_bytes FROM sys_storage_quota WHERE user_id = ?",
+                    Long.class, userId);
+            return used == null ? -1L : used;
+        });
+    }
+
+    /** 独立事务查元数据行数（HTTP 在服务端线程写，本测试线程的事务隔离不可见）。 */
+    private long metadataCountOf(long fileId) {
+        org.springframework.transaction.support.DefaultTransactionDefinition def =
+                new org.springframework.transaction.support.DefaultTransactionDefinition();
+        def.setPropagationBehavior(
+                org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        TransactionTemplate txTemplate = new TransactionTemplate(transactionManager, def);
+        return txTemplate.execute(status -> {
+            org.springframework.jdbc.core.JdbcTemplate jdbc =
+                    new org.springframework.jdbc.core.JdbcTemplate(dataSource);
+            Integer n = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM file_metadata WHERE id = ?", Integer.class, fileId);
+            return n == null ? -1L : n.longValue();
+        });
+    }
+
+    /** 独立事务读元数据记录的存储路径（用于核对物理对象是否还在）。 */
+    private String metadataPathOf(long fileId) {
+        org.springframework.transaction.support.DefaultTransactionDefinition def =
+                new org.springframework.transaction.support.DefaultTransactionDefinition();
+        def.setPropagationBehavior(
+                org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        TransactionTemplate txTemplate = new TransactionTemplate(transactionManager, def);
+        return txTemplate.execute(status -> {
+            org.springframework.jdbc.core.JdbcTemplate jdbc =
+                    new org.springframework.jdbc.core.JdbcTemplate(dataSource);
+            return jdbc.queryForObject(
+                    "SELECT file_path FROM file_metadata WHERE id = ?", String.class, fileId);
+        });
+    }
+
+    /**
+     * 无权限户删除被拒（业务码 403）且文件不被删掉。
+     *
+     * <p>拦截点在控制器层：无 {@code file:file:remove} 权限的用户在 {@code @PreAuthorize}
+     * 即被拒绝（与上传/搜索同一道门），断业务码而非 HTTP 状态。拒后用有权限户下载
+     * 仍可取回原内容，证明「拒绝」没有连带删除。
+     */
+    @Test
+    @Order(4)
+    void deleteWithoutPermissionGets403AndFileSurvives() throws Exception {
+        // 1. 有权限户上传并记下文件大小（模块测试夹具 textFile 内容长度固定）
+        byte[] content = "integration-test-content-delete-denied.txt".getBytes("UTF-8");
+        byte[] up = client.post().uri("/file/upload")
+                .header("X-User-Id", USER_WITH_PERM_ID)
+                .header("X-User-Name", "it_user_" + USER_WITH_PERM_ID)
+                .body(BodyInserters.fromMultipartData(textFile("delete-denied.txt").build()))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(byte[].class)
+                .returnResult().getResponseBody();
+        long fileId = fileIdOf(up);
+        long quotaBefore = quotaUsedOf(1L);
+        assertThat(quotaBefore).isGreaterThanOrEqualTo(content.length);
+
+        // 2. 无权限户调删除：业务码 403
+        client.delete().uri("/file/" + fileId)
+                .header("X-User-Id", USER_NO_PERM_ID)
+                .header("X-User-Name", "it_user_" + USER_NO_PERM_ID)
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.success").isEqualTo(false)
+                .jsonPath("$.code").isEqualTo(403);
+
+        // 3. 有权限户仍能下载到原内容：拒绝没有连带删掉文件（判据指向被检对象本身）
+        byte[] downloaded = client.get().uri("/file/download/" + fileId)
+                .header("X-User-Id", USER_WITH_PERM_ID)
+                .header("X-User-Name", "it_user_" + USER_WITH_PERM_ID)
+                .exchange()
+                .expectBody(byte[].class)
+                .returnResult().getResponseBody();
+        assertThat(downloaded == null ? "" : new String(downloaded, "UTF-8"))
+                .isEqualTo(new String(content, "UTF-8"));
+        assertThat(metadataCountOf(fileId)).as("被拒删除不得删元数据").isEqualTo(1L);
+        assertThat(quotaUsedOf(1L)).as("被拒删除不得释放配额").isEqualTo(quotaBefore);
+    }
+
+    /**
+     * 存储删除失败时：返回系统错误业务码、元数据与配额均保留（不产生幽灵文件）。
+     *
+     * <p>失败由 {@link FailingDeleteStorageStrategy} 注入（开关置位、finally 复位），
+     * 覆盖 HTTP → 控制器 → 服务层 → 存储策略 → 配额释放 全链；服务层单测
+     * {@code FileServiceImplTest.delete_whenStorageDeleteFails_shouldThrowAndNotTouchDb}
+     * 只断 mock 不调用，本用例断真实库行与真实配额值。
+     * 断言顺序先于控制器对 SYSTEM_ERROR 的映射：不预设其业务码数值，只断失败信封，
+     * 再断元数据/配额/下载三方一致，任一被改坏都会红。
+     */
+    @Test
+    @Order(5)
+    void deleteStorageFailureKeepsMetadataAndQuota() throws Exception {
+        byte[] up = client.post().uri("/file/upload")
+                .header("X-User-Id", USER_WITH_PERM_ID)
+                .header("X-User-Name", "it_user_" + USER_WITH_PERM_ID)
+                .body(BodyInserters.fromMultipartData(textFile("delete-storage-fails.txt").build()))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody(byte[].class)
+                .returnResult().getResponseBody();
+        long fileId = fileIdOf(up);
+        long quotaBefore = quotaUsedOf(1L);
+        String storedPath = metadataPathOf(fileId);
+        assertThat(storedPath).isNotBlank();
+        assertThat(Files.exists(Path.of(storedPath))).as("前置：对象须真实存在").isTrue();
+
+        FAIL_NEXT_STORAGE_DELETE.set(true);
+        try {
+            client.delete().uri("/file/" + fileId)
+                    .header("X-User-Id", USER_WITH_PERM_ID)
+                    .header("X-User-Name", "it_user_" + USER_WITH_PERM_ID)
+                    .exchange()
+                    .expectStatus().isOk()
+                    .expectBody()
+                    .jsonPath("$.success").isEqualTo(false);
+        } finally {
+            FAIL_NEXT_STORAGE_DELETE.set(false);
+        }
+
+        // 不落库：元数据、配额、物理对象三方都保留（任一被提前释放都会红）
+        assertThat(metadataCountOf(fileId)).as("存储失败不得删元数据").isEqualTo(1L);
+        assertThat(quotaUsedOf(1L)).as("存储失败不得释放配额").isEqualTo(quotaBefore);
+        assertThat(Files.exists(Path.of(storedPath))).as("注入失败时物理对象应还在").isTrue();
+
+        // 且经 HTTP 仍能下载回来（真实可用，而非只剩一行库记录）
+        byte[] downloaded = client.get().uri("/file/download/" + fileId)
+                .header("X-User-Id", USER_WITH_PERM_ID)
+                .header("X-User-Name", "it_user_" + USER_WITH_PERM_ID)
+                .exchange()
+                .expectBody(byte[].class)
+                .returnResult().getResponseBody();
+        assertThat(downloaded == null ? "" : new String(downloaded, "UTF-8"))
+                .contains("delete-storage-fails.txt");
     }
 
     @Test
