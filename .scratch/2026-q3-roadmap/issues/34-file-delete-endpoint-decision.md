@@ -114,12 +114,19 @@ download version / history / search —— **均无 delete**。
 事项正文上部的「新迁移脚本插入 `(25, ...)`」为决策前草案，已被 V19 实际落地取代
 （权限 id 44 非 25，路径 `/file/{fileId}` 与草案一致），不要据此再写迁移。
 
-**仍留的边角**（登记为后续项，不在本次闭口范围）：
+**留边角已补齐（2026-12-11，PR #168，合并提交 `769b10d1`）**：
 
-- 无权限户的删除拒绝用例（403）未在集成层写：既有同类拒绝已覆盖上传/搜索（`authenticatedUserWithoutPermissionGets403`），
-  删除端点的拒绝由同一套 `@PreAuthorize` 守护机制保证，但第五课要求「守护变红」对照，补用例时再做。
-- 「存储删除失败时不释放配额」的集成断言未写：实现顺序为先删存储、后清版本/主行/配额回收，
-  存储失败即抛异常中止（配额不回滚是通过顺序保证的），集成级断言待补时用存储 stub 注入失败。
+- 无权限户的删除拒绝用例：`FileHttpFlowIntegrationTest.deleteWithoutPermissionGets403AndFileSurvives`
+  （`@Order(4)`，经 HTTP 断业务码 403、元数据行与配额不变、拒绝后仍可下载原内容）。
+- 存储删除失败不释放配额的集成断言：`FileHttpFlowIntegrationTest.deleteStorageFailureKeepsMetadataAndQuota`
+  （`@Order(5)`，经 `FailingDeleteStorageStrategy` 注入失败，断失败信封、元数据/配额/物理对象三方保留、仍可下载）。
+  两用例仅改测试文件、零生产代码改动；PR #168 的 CI 五项检查全绿（Benchmark/Docker 按无标签预期跳过）。
+- 负向对照（2026-12-11，取证 PR #169 已关闭未合并，运行 `48726337678`）：变异「吞掉存储删除失败异常」
+  使 file-service 三项既有删除单测变红（`keepsMetadataWhenStorageDeleteFails`、
+  `storageDeleteFailureThrowsAndSkipsDb`、`delete_whenStorageDeleteFails_shouldThrowAndNotTouchDb`），
+  证明存储失败不落库语义有守护。须如实注明边界：单测阶段 BUILD FAILURE 后集成测试未执行，
+  两个新 HTTP 用例未取得「变异后变红」的直接证据；摘掉删除端点 `@PreAuthorize` 的变异亦未单独取证
+  （服务层权限门仍在，预期该用例仍绿）。合并后主干 CI `48724434745` 与 E2E `48724434830` 均为 `RUN_OK`。
 3. `ControllerAuthorizationTest` 守护（现有约定: 非 `/internal/` 端点必须有 `@PreAuthorize`）
 4. 集成测试: 权限拒绝 / 配额释放 / 版本清理 / 存储删除失败时不释放配额
 
