@@ -112,6 +112,7 @@ def _bom_client_major() -> tuple[int, str] | None:
     """
     boot = _repo_boot_version()
     if not boot:
+        print(f"INFO BOM 取版失败: 根 pom 读不到 spring-boot.version")
         return None
     txt = ""
     local = (
@@ -131,32 +132,37 @@ def _bom_client_major() -> tuple[int, str] | None:
             with urllib.request.urlopen(url, timeout=30) as r:
                 txt = r.read().decode("utf-8", "ignore")
             src = f"central:{local.name}"
-        except Exception:
+        except Exception as e:
+            # 2026-12-11 master 运行 48839499909 两次尝试在此吞掉根因只报“守护自身失效”。
+            # 冷缓存下前两条 mvn 路径必然失败，BOM 在线取版是唯一退路；静默吞异常等于无退路。
+            print(f"INFO BOM 在线取版失败: {type(e).__name__}: {e} (url={url})")
             return None
     mm = re.search(r"<elasticsearch-client\.version>([\d.]+)<", txt)
     if mm:
         return int(mm.group(1).split(".")[0]), src
+    print(f"INFO BOM 取版失败: 未在 BOM 中找到 elasticsearch-client.version (boot={boot}, 本地存在={local.is_file()})")
     return None
 
 
 def client_major() -> tuple[int, str]:
-    """ES 客户端主版本。优先 mvn dependency:tree, 失败则读 BOM pom。
+    """ES 客户端主版本。优先 BOM pom, 失败再走 mvn dependency:tree。
 
     返回 (major, 来源说明)。
     """
-    # 1) 权威来源: Maven 实际解析结果。
-    #    先离线(本地快), 再在线 —— **不能只写 -o**: E2E 在编译前跑本守护,
-    #    runner 的 ~/.m2 为空, 离线必然拿不到依赖树, 守护会误报"自身失效"。
-    #    2026-11-10 CI run 42678273812 即此形态。
+    # 1) BOM 优先: 只需一个 pom, 冷缓存下直连中央仓库最快最稳。
+    #    原次序为 mvn 离线→mvn 在线→BOM 降级; E2E 在编译前、Cache Maven packages
+    #    恢复之前跑本守护, runner 的 ~/.m2 为空时前两条路径必然失败且各耗约一分钟,
+    #    BOM 退路再因异常被吞而无声失效 (master 48839499909 两次尝试, 各约126秒)。
+    got = _bom_client_major()
+    if got:
+        return got
+
+    # 2) 权威来源: Maven 实际解析结果。先离线(本地快), 再在线。
     for offline in (True, False):
         got = _mvn_client_major(offline)
         if got:
             return got
-
-    # 2) 降级: 直接读 BOM (本地 ~/.m2 有就用, 没有就从 Maven Central 取该 pom)
-    got = _bom_client_major()
-    if got:
-        return got
+        print(f"INFO mvn dependency:tree 取版失败 (offline={offline})")
     return -1, ""
 
 
