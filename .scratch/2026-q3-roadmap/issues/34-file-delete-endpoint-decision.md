@@ -127,6 +127,13 @@ download version / history / search —— **均无 delete**。
   证明存储失败不落库语义有守护。须如实注明边界：单测阶段 BUILD FAILURE 后集成测试未执行，
   两个新 HTTP 用例未取得「变异后变红」的直接证据；摘掉删除端点 `@PreAuthorize` 的变异亦未单独取证
   （服务层权限门仍在，预期该用例仍绿）。合并后主干 CI `48724434745` 与 E2E `48724434830` 均为 `RUN_OK`。
+- 负向对照 A 轮（2026-12-11，取证 PR #171 已关闭未合并，运行 `48741579951`）：变异「删除双门全开」
+  （摘控制器 `@PreAuthorize` + 服务层权限门与存储失败门全开）使 file-service 删除单测 8 失败 2 错误，
+  覆盖权限门（`delete_withoutPermission_shouldThrowException`、`noStorageTouchedWithoutPermission`、
+  `missingWritePermissionYields403`）与存储失败门两类语义；质量门同期因 SpotBugs 检出变异常量条件红，
+  属变异系统性副作用、不作被检语义结论。边界更正：集成阶段与单测同属一个 CI 作业后续步骤，
+  单测红即终止集成步骤，故两条新 HTTP 用例仍未取得「变异后变红」的直接证据；将来取证须用
+  跳过单测只跑 failsafe 的定向命令，或在独立作业中执行。主干未受影响（取证分支已删除）。
 3. `ControllerAuthorizationTest` 守护（现有约定: 非 `/internal/` 端点必须有 `@PreAuthorize`）
 4. 集成测试: 权限拒绝 / 配额释放 / 版本清理 / 存储删除失败时不释放配额
 
