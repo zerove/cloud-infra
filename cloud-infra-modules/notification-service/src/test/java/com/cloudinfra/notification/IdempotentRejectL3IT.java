@@ -30,11 +30,15 @@ import java.util.concurrent.atomic.AtomicInteger;
  * NOT @SpringBootTest web; NOT @PreAuthorize; NOT @EnableWebSecurity; NOT @GlobalExceptionHandler; NOT @IdempotentAutoConfiguration
  * (@IdempotentOptInTest 已核 @ConditionalOnProperty matchIfMissing=false + @ConditionalOnMissingBean + @IdempotentAspect 非 @Component + P0-2);
  * NOT mock setIfAbsent (本测试用真实 Redis); NOT 直调业务绕过 `@IdempotentAspect`; NOT @Idempotent(REPLAY); NOT register; NOT 假成功;
- * @Idempotent applied=1 on `/notification/send` (notification-service, cloud-infra.idempotent.enabled=true) 已另外核 + notification 86 + CI + E2E.
+ * `@Idempotent applied=1 on `/notification/send` (notification-service, cloud-infra.idempotent.enabled=true) 已另外核 + notification 86 + CI + E2E.
  *
  * 证据: 窗口内第二次 `@Idempotent(REJECT)` 拒 `GlobalException`, 业务只执行一次, `setIfAbsent`, `@AfterEach` 还原 + 清 key.
  * 负向对照: @IdempotentOptInTest + quick_audit --self-test-station1; 本测试第二次被拒 (若 @IdempotentAspect 未接上则会执行两次).
- * `M6-02` 仍 `⚪`, 全过(此 L3 + 既有)才可 `🟢`, `M6/M7` 1/6, 不假 `🟢`.
+ *
+ * <p><b>2026-12-12 升格记录</b>: 本用例只守机制面 (mock 注解直驱切面), 删控制器注解它仍全绿。
+ * 升格 🟢 另需反射守护 `NotificationSendIdempotentWiringTest` (应用面) 与端点触发
+ * `NotificationSendIdempotentTriggerIT` (真实 HTTP 全链路, 删注解即红)。三者齐备后
+ * M6-02 于 2026-12-12 升格, 口径同步至 ROADMAP / AGENTS / quick_audit。</p>
  */
 @Testcontainers
 class IdempotentRejectL3IT {

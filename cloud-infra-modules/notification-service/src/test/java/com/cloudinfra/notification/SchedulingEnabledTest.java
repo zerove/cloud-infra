@@ -5,11 +5,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider;
-import org.springframework.stereotype.Component;
-import org.springframework.context.annotation.Configuration;
 import org.springframework.core.type.filter.AnnotationTypeFilter;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+import com.cloudinfrait.scheduling.SchedulingProbeConfig;
 
 import java.lang.reflect.Method;
 import java.util.Set;
@@ -61,24 +62,16 @@ class SchedulingEnabledTest {
     @DisplayName("@EnableScheduling 在当前 Spring 版本确实生效 (机制实证)")
     void enableSchedulingActuallyTriggersTasks() throws Exception {
         CountDownLatch fired = new CountDownLatch(1);
-        Probe.fired = fired;
-        try (AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext(Probe.class)) {
+        SchedulingProbeConfig.fired = fired;
+        try (AnnotationConfigApplicationContext ctx = new AnnotationConfigApplicationContext(SchedulingProbeConfig.class)) {
             assertThat(fired.await(10, TimeUnit.SECONDS))
                 .as("@EnableScheduling 未生效: @Scheduled 方法在 10s 内未被触发")
                 .isTrue();
         }
     }
 
-    @Configuration
-    @EnableScheduling
-    static class Probe {
-        static volatile CountDownLatch fired = new CountDownLatch(1);
-
-        @Scheduled(fixedDelay = 50)
-        void tick() {
-            fired.countDown();
-        }
-    }
+    // 探针已迁至 com.cloudinfrait.scheduling.SchedulingProbeConfig (2026-12-11):
+    // 静态嵌套 @Configuration 留在 com.cloudinfra 扫描包内会被生产组件扫描扫到并污染上下文。
 
     /** 扫描指定包下所有 {@code @Component} 类, 收集带 {@code @Scheduled} 的方法 */
     private static Set<String> findScheduledTasks(String basePackage) throws Exception {

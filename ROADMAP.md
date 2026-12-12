@@ -28,14 +28,17 @@ This document serves as the master tracking list for the `cloud-infra` project, 
 
 | 能力 | 代码量 | 业务引用 | 判定 |
 |---|---|---|---|
-| M6-01 多租户 | ~400 行 | **10 文件** (9 Mapper + 网关 `X-Tenant-Id`) | 🟢 (2026-10-01 升级, 见下) |
-| M6-02 幂等框架 | ~500 行 | **0** (唯一引用已移除, 仅存注释) | ⚪ |
-| M6-03 Outbox | 767 行 | **0** | ⚪ |
+| M6-01 多租户 | ~400 行 | **12 文件** (2026-12-11 并行分析实测类级 `@TenantFilter` 12 处, 部署三服务开关为真) | 🟢 (2026-10-01 升级, 见下) |
+| M6-02 幂等框架 | ~500 行 | **1** (`NotificationController.send` 的 `@Idempotent(REJECT)`, 部署开关为真; 2026-12-12 三证据齐备升格) | 🟢 (2026-12-12 升级, 见下) |
+| M6-03 Outbox | 已删 | **0** (框架代码已删, V21 迁移删除事件表) | ⛔ 已处置 |
 | M6-04 编排引擎 | 764 行 | **0** | ⚪ |
 | M6-05 OpenAPI | ~300 行 | **0** | ⚪ |
-| M7-02 gRPC | 345 行 | 1 (仅 system-module, 默认关闭) | ⚪ |
+| M6-06 Dashboard | 面板文件在场 | **0** (无业务引用证据) | ⚪ |
+| M7-01 SkyWalking | 部署态注入在场 | 6 模块 (段数据运行时证据未证实) | ⚠️ |
+| M7-02 gRPC | 345 行 | 1 (仅 system-module, 默认关闭) | ⛔ 冻结 |
+| M7-03 WebSocket | 组件完成 | notification-service (生产入口未验收, 见事项 25) | ⚠️ |
 
-**达成率 1/6**（M6-01 于 2026-10-01 从"部署态无效"转为真正生效，见下节）。
+**双口径 (2026-12-12 复核)**: 传统口径条目近全绿; 按完成定义口径, M6/M7 共 12 项中 🟢 真实完成 **2** 项 (M6-01、M6-02), ⚪ 未启用 3 项, ⚠️ 部分证实 2 项, ⛔ 冻结或已删 5 项。此前单写的「1/6」仅指 M6 六项分母, 与 M7 并表统计不一致, 自此以本表双口径为准。
 
 ### ✅ M6-01 于 2026-10-01 从 ⚠️ 升为 🟢
 
@@ -309,7 +312,8 @@ codegen 部分已于 2026-09-29 降级为 `⚪` 可选开发工具 (仅 1 张表
   - **2026-10-01 语义变更** (commit `adefc3b`): `propagateTenantHeader` 不再透传客户端的
     `X-Tenant-Id`，改为注入 JWT `tenantId` claim 中的租户。原实现等于让调用方自选租户。
 - [x] 🟢 **M6-01 Phase D 端到端运行时验证** (commit 17ee31a): 容器起 PG/Redis, 跨租户查询隔离实测完成 (4 sys_post + 1 sys_user 全部 default 租户兼容, tenant-X 查询 0 行隔离)
-- [x] ⚪ **M6-02 统一幂等框架** (commit 1945dd4): @Idempotent 双模式 (REJECT/REPLAY) + Idempotency-Key RFC 头 + IdempotencyStore (Redis JSON 缓存) + IdempotentAspect 重写 + 17 单元测试 + 5 Testcontainers 集成测试
+- [x] 🟢 **M6-02 统一幂等框架** (commit 1945dd4): @Idempotent 双模式 (REJECT/REPLAY) + Idempotency-Key RFC 头 + IdempotencyStore (Redis JSON 缓存) + IdempotentAspect 重写 + 17 单元测试 + 5 Testcontainers 集成测试
+  - **2026-12-12 升格 🟢**: `NotificationController.send` 的 `@Idempotent(REJECT)` 是框架唯一真实业务应用点, 部署开关 `cloud-infra.idempotent.enabled=true` 已在 `deploy/config/notification-service.yaml` 开启。三证据齐备: 结构性 (反射守护 `NotificationSendIdempotentWiringTest` 断言注解存在且模式为 REJECT, 删注解即红)、触发性 (切面第二调用拒的机制面由 `IdempotentRejectL3IT` 守)、端到端 (真实 HTTP → 控制器 → 切面 (starter 自动配置装配) → 容器 Redis, 同请求连发两次第二次被拒且业务只执行一次, 由 `NotificationSendIdempotentTriggerIT` 守, 负向对照删注解两用例均变红、恢复转绿)。框架其余部分 (REPLAY 模式) 仍无业务应用, 不计入完成
   - **2026-09-30 审计发现并修复的启动级缺陷**: `IdempotencyStore` 的自动配置类从未登记进 `AutoConfiguration.imports` (永远不创建), 而 `IdempotentAspect` 带 `@Component` 被 `scanBasePackages="com.cloudinfra"` 无条件扫入并硬依赖它 → **auth 服务启动即失败**。已基线对照确认是既有缺陷。修复: store 与切面一并收归 starter 的 `IdempotentAutoConfiguration`, 由 `cloud-infra.idempotent.enabled=true` 统一开关; 删除从未生效的 framework-web 配置类; 加 `IdempotentOptInTest` 守护
   - **为何长期没被发现**: `pom.xml` 的 `skipITs` 默认 `true`, 能暴露它的跨服务链路集成测试从不在 `mvn test` / CI 中执行
   - ⚪ **2026-09-29 复核与治理**: 唯一使用点 `AuthController.register` 已移除注解。排查确认全仓无任何客户端发送 `Idempotency-Key`, 且原自动键 (`anon + URI + body 摘要`) 会在 24h 内把"用户重复提交"重放成"成功"（假成功）。框架语义已收紧：**REPLAY 必须客户端显式提供键**，自动键仅可用于 REJECT 防抖。详见 issue 27 决策 4
@@ -326,7 +330,8 @@ codegen 部分已于 2026-09-29 降级为 `⚪` 可选开发工具 (仅 1 张表
 - [x] 🟢 **M7-01 SkyWalking 默认开启** (commit 937e3de): 6 Dockerfile `COPY --from=apache/skywalking-java-agent` + `ENTRYPOINT ["/app/agent-entrypoint.sh"]` 注入 `-javaagent` + compose 6 业务模块加 SW env + depends_on cloud-skywalking-oap
   - ✅ **2026-09-29 复核**: agent 确实打进镜像且 entrypoint 生效, 非仅设环境变量
 - [x] 🟢 **M6-01 Phase D Dockerfile 路径修复** (commit 0f1e169, 验证 commit 66ec01a): 6 Dockerfile `COPY deploy/...` 路径 + compose build context `..` 修复, `./deploy/up.sh --full` 可成功 build 镜像
-- [x] 🟢 **M7-03 WebSocket 鉴权改造** (commits 6c20099 + 6c30458): Phase A Filter + Configurator 协同 (解决 tyrus 2.2 + jwaa 2.2 HandshakeResponse 缺失) + 7 测试; Phase B TLS 配置 (PKCS12 keystore + Nginx wss:// 终止 + 证书生成脚本); 文档 ARCHITECTURE.md §5
+- [x] ⚠️ **M7-03 WebSocket 鉴权改造** (commits 6c20099 + 6c30458): Phase A Filter + Configurator 协同 (解决 tyrus 2.2 + jwaa 2.2 HandshakeResponse 缺失) + 7 测试; Phase B TLS 配置 (PKCS12 keystore + Nginx wss:// 终止 + 证书生成脚本); 文档 ARCHITECTURE.md §5
+  - **2026-12-11 对账降级**: 组件与握手鉴权已闭环, 但生产入口路径未定版且无真实消费者验收 (事项 25 in progress), 按完成定义不得标记整体完成, 与下方收尾段「M7-03 不应整体关闭」统一
 - [x] ⚠️ **M7-08 通知分发可靠性** (issue 27 决策 2, 2026-09-29): 修复分发进程崩溃即永久丢失、渠道失败无重试、状态无法区分"从未分发"与"已分发但未读"三个真实缺陷
   - **2026-09-30 审计更正**: 该修复的兜底一环 `NotificationDispatchRecoveryTask` 是 `@Scheduled(cron="0 * * * * *")`,
     而全仓缺 `@EnableScheduling` —— **补扫从未执行过一次**。也就是说"崩溃后 DISPATCHING 行永久滞留"这一原缺陷
