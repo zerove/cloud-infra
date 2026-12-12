@@ -558,8 +558,18 @@
                             而非手写猜测的目录名 —— 故此处用
                             '**/generated-sources/**' 覆盖所有代码生成器
                             (protobuf / mapstruct / openapi 等), 而非只写 protobuf 一家。
+                          2026-12-12 更正: 此前实际登记值是 `generated-sources/**`
+                            (缺少 `**/` 前缀), 而文件相对路径为
+                            `target/generated-sources/**`, 故排除从未生效;
+                            本地单模块验证时该模块生成目录尚空亦未暴露。
+                            2026-12-12 二次更正: 改为 `**/generated-sources/**`
+                            后以 system-module verify 实测仍失败 —— 插件的
+                            excludes 在该扫描路径下未生效, 故最终改在规则文件
+                            内以 Checker 级 SuppressionSingleFilter 按路径
+                            整体抑制生成代码 (见 checkstyle.xml), 双保险保留
+                            此处排除但不依赖它。
                         -->
-                        <excludes>generated-sources/**</excludes>
+                        <excludes>**/generated-sources/**</excludes>
                     </configuration>
                 </plugin>
                 <plugin>
