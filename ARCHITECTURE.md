@@ -1,8 +1,9 @@
 # 架构定义 (ARCHITECTURE.md)
 
-> **当前状态**: v1.0.0 (2026-09-01) — Production-Ready Release
-> **关键能力**: 11 个 ADR, 101 tests pass, P0-3b JWT blacklist 端到端 401 实测, M5-03 业务告警 Counter 运行时实测 (Counter 7.0)
-> **git tag**: v1.0.0 on origin (e6b786d, 0 commit drift)
+> **当前状态**: v1.0.0 (2026-09-01, 已发布) 以来持续演进；commit 基线见 `git log -1`，不再在本文档头钉死
+> **栈版本**: JDK 25 / Spring Boot 4.1.0（根 `pom.xml` `<spring-boot.version>`）/ PostgreSQL 16 / Elasticsearch 9.0.3
+> **完成口径**: 完成 = 被业务使用（`AGENTS.md`）；M6/M7 共 12 项中 🟢 2 项（M6-01 多租户、M6-02 幂等 REJECT），余为 ⚪/⚠️/⛔
+> **git tag**: 最新发布 tag `v1.0.0`（2026-09-02）；`v1.0.1-rc1`（2026-09-30）为预发布，勿当生产基线（`git tag --sort=-creatordate` 为准）
 
 ## 📐 分层结构 (Layering)
 - **API Layer**: 
@@ -44,129 +45,50 @@
 | 子系统 | 原规模 | 移除依据 |
 | :-- | :-- | :-- |
 | `cloud-infra-codegen` | 2,464 行 main | 零生产引用; 仅 `sys_post` 一表验证过 |
-| `@Idempotent` 幂等 | 注解+切面+存储 ~376 行 | 唯一业务使用方已于 2026-09-29 移除 |
-| Outbox 框架 | ~767 行 | 零使用方; notification 已在自身表上实现等价语义 |
-| 业务编排引擎 | ~540 行 | 零业务使用方, 仅自身自动配置引用 |
+| Outbox 框架 | ~767 行 | 零使用方; notification 已在自身表上实现等价语义；框架代码已删，V21 迁移删除 `outbox_event` 表 |
 
 删除而非冻结的理由: **无消费者且无维护者的代码, 其正确状态是删除** ——
 "保留但暂停投入"只是更贵的删除, 且会持续误导后来者以为它可用。
 
 框架准入原则见 `AGENTS.md`「框架能力准入原则」; PR 模板已加"第二个使用方"必答项。
 
-## 🏢 多租户数据隔离 (M6-01, 2026-09)
+## 🏢 多租户数据隔离 (M6-01)
 
-**链路**: 客户端 → Gateway `SecurityFilter.propagateTenantHeader` → 业务 `TenantContextFilter` → `TenantContext` (ThreadLocal) → `TenantSqlInterceptor` → SQL `WHERE tenant_id = ?`
+**状态**: 🟢 已交付（被业务使用）。判据与证据见下；全文只留这一章。
 
-- **Schema**: V14 migration (9 张业务表 + tenant_id VARCHAR(50) + 11 索引)
-- **注解**: `@TenantFilter` (类级或方法级, column + rejectWhenMissing)
-- **拦截器链顺序**: Pagination → Tenant → DataScope (串联而非覆盖)
-- **零业务侵入**: 业务 Mapper 加类级 `@TenantFilter` 即可, 无需改 SQL
-- **可选启用**: `cloud-infra.tenant.enabled=false` 时 TenantContext.hasTenant() 短路, 兼容单租户模式
-- **Gateway 防御**: `SecurityFilter` 透传 `X-Tenant-Id` 时校验 `[a-zA-Z0-9\-_]{1,50}`, 阻断 CRLF 注入与过长 DoS
+**链路**: 客户端 → Gateway 安全过滤器透传租户 → 业务 `TenantContextFilter`（order -110，先于身份过滤器）→ `TenantContext` → `TenantSqlInterceptor` → SQL `WHERE tenant_id = ?`
 
-> **2026-10 历史清理**: `cloud-infra-codegen`（可选代码生成工具，零业务引用）已从仓库移除；相关历史记录见 git history 与 ROADMAP/CONTEXT 归档条目。
+- **业务证据**: `cloud-infra-modules` 主代码 21 处类级 `@TenantFilter`、16 个文件（system 9 个 Mapper/Service、notification 4 个、file 1 个等）；`deploy/config/{system-module,file-service,notification-service}.yaml` 三处 `tenant.enabled=true`
+- **Schema**: V14 migration 引入 `tenant_id` 与索引
+- **拦截器链顺序**: Pagination → Tenant → DataScope（串联而非覆盖）
+- **零业务侵入**: 业务 Mapper 加类级 `@TenantFilter` 即可，无需改 SQL
+- **网关防御**: 透传租户头时校验字符集与长度，阻断注入与过长请求
 
-## 🏢 多租户数据隔离 (M6-01, 2026-09)
+## 🔁 统一幂等框架 (M6-02)
 
-**链路**: 客户端 → Gateway `SecurityFilter.propagateTenantHeader` → 业务 `TenantContextFilter` → `TenantContext` (ThreadLocal) → `TenantSqlInterceptor` → SQL `WHERE tenant_id = ?`
+**状态**: 🟢 已交付（仅 REJECT 一处真实应用升格；REPLAY 无业务应用，不计入完成）。实现代码不在本泳道改动范围。
 
-- **Schema**: V14 migration (9 张业务表 + tenant_id VARCHAR(50) + 11 索引)
-- **注解**: `@TenantFilter` (类级或方法级, column + rejectWhenMissing)
-- **拦截器链顺序**: Pagination → Tenant → DataScope (串联而非覆盖)
-- **零业务侵入**: 业务 Mapper 加类级 `@TenantFilter` 即可, 无需改 SQL
-- **可选启用**: `cloud-infra.tenant.enabled=false` 时 TenantContext.hasTenant() 短路, 兼容单租户模式
-- **Gateway 防御**: `SecurityFilter` 透传 `X-Tenant-Id` 时校验 `[a-zA-Z0-9\-_]{1,50}`, 阻断 CRLF 注入与过长 DoS
+**链路**: 客户端 → Controller（`@Idempotent`）→ `IdempotentAspect` → `IdempotencyStore` → Redis
 
-## 🔁 统一幂等框架 (M6-02, 2026-09)
+- **双模式**: REJECT（默认，防抖，窗口内重复提交被拒）+ REPLAY（返回首次结果，需客户端显式幂等键）
+- **幂等键要求**: REJECT 可回退 `userId + URI + body digest`；**REPLAY 必须由客户端显式提供 key**（`Idempotency-Key`/`X-Request-Token`），否则切面直通。自动键无法区分网络重试与用户重复提交，后者会拿到旧响应形成假成功
+- **业务证据**: `NotificationController.send` 的 `@Idempotent(mode=REJECT)` 一处真实应用（`cloud-infra-modules/notification-service` 主代码可 grep）；`deploy/config/notification-service.yaml` 开关 `cloud-infra.idempotent.enabled=true`；守护测试 `NotificationSendIdempotentWiringTest` + 端到端 `NotificationSendIdempotentTriggerIT`（删注解负向对照变红）
+- **历史更正**: `AuthController.register` 的 REPLAY 应用已于 2026-09-29 移除（用户名唯一约束兜底且无客户端键，会假成功），旧文档「register 用 REPLAY」表述作废
 
-**链路**: 客户端 → Controller (`@Idempotent`) → `IdempotentAspect` → `IdempotencyStore` → Redis (lock + status + response 三 key)
+## 📨 Outbox 框架化 (M6-03)
 
-- **双模式**: REJECT (默认, 防抖/拒绝二次) + REPLAY (返回首次结果, 网络重试/支付场景)
-- **Idempotency-Key 头**: RFC 草案风格 (兼容 X-Request-Token)
-- **幂等键要求 (2026-09-29 收紧)**: REJECT 可在缺 key 时回退 `userId + URI + body digest`;
-  **REPLAY 必须由客户端显式提供 key**, 否则切面直通不拦截。自动键无法区分"网络重试"与
-  "用户重复提交相同内容", 后者会拿到首次旧响应形成假成功 (2026-09-29 issue 27 决策 4)
-- **Redis 三 key**:
-  - `idempotency:{hash}:lock`     - SET NX EX 短锁 (30s), 防并发首次
-  - `idempotency:{hash}:status`   - IN_FLIGHT / COMPLETED
-  - `idempotency:{hash}:response` - JSON 响应体, REPLAY 缓存 (默认 86400s = 24h)
-- **异常路径**: REPLAY 模式下业务异常 → releaseLock, 不缓存 (允许调整参数重试)
-- **Redis 故障降级**: 所有 Redis 异常 warn log, 默认放行业务 (避免单点)
-- **业务应用**: AuthController.register 用 REPLAY 模式
+**状态**: ⛔ 已处置（框架代码已删除，无业务引用）。本章只留处置结论，不再描述已不存在的链路。
 
-## 📨 Outbox 框架化 (M6-03, 2026-09)
+- **删除证据**: 全仓主代码无 `@EnableOutbox`/`@PublishOutbox`/`OutboxEventPublisher` 引用；V21 迁移删除 `outbox_event` 表；V2 建表迁移保留为历史（Flyway 校验和不可改）
+- **语义承接**: `notification-service` 用自身通知行的派发状态字段 + 恢复任务实现等价发件箱语义（见 `NotificationDispatchRecoveryTask` 类注释「为何不引入 Outbox 框架」），不是 Outbox 框架残留，勿据名误删
+- **残留注释**: starter 两处 javadoc/注释提及 Outbox 为历史处置说明，非代码引用
 
-**链路**: 业务方法 (`@PublishOutbox`) → `PublishOutboxAspect` (`@Around`) → `OutboxEventPublisher.publishTransactional()` → outbox_event 表 → `OutboxEventDispatcher` 异步轮询 → Spring Cloud Stream
+## 🔀 业务编排引擎 (M6-04)
 
-- **`@EnableOutbox` 注解**: 业务模块加一行启用, `@Import(OutboxAutoConfiguration)` 触发装配 OutboxEventPublisher + Aspect Bean
-- **`@PublishOutbox` 注解**: 业务方法标注即自动入 outbox, SpEL 提取 aggregateId (`#root.userId` 模式), 业务异常不写入 (与业务表同事务)
-- **零侵入接入**: 兼容现有 `OutboxEventPublisher.publishTransactional()` 显式 API (annotation-driven / explicit 双轨)
-- **异常容错**: 序列化失败 warn log + 跳过 (不阻塞业务), Redis 不可用降级 (Dispatcher 启动期容错)
-- **测试覆盖**: PublishOutboxAspectTest 5 单测 (完整 publish + 默认值 + null 跳过 + 异常跳过 + 序列化失败跳过)
+**状态**: ⛔ 本轮删除（零业务入口）。删除清单见交付报告：`cloud-infra-common/core/workflow/` 6 个主文件 + 1 个测试、`framework-web` 的 `WorkflowStepHandler`/`WorkflowStepHandlerRegistry`/`WorkflowEngineAutoConfiguration` 3 个主文件 + 2 个测试。`framework-web` 的 `AutoConfiguration.imports` 未登记过该自动配置（其传播靠组件扫描 + `@ConditionalOnBean`），删除时不改 imports。
 
-## 🔀 业务编排引擎 (M6-04, 2026-09)
-
-**链路**: 流程定义 (JSON `Workflow` + `WorkflowStep` record) → `WorkflowEngine.execute()` → DAG 拓扑排序 → 同层并行 + 步骤级重试/超时 → `WorkflowResult`
-
-- **DAG 拓扑**: BFS 分层 (level 0 = 起点), 循环依赖自动检测 (抛 IllegalStateException)
-- **并行执行**: 同层 (无依赖) 步骤用 `CompletableFuture` 并行, `Executors.newFixedThreadPool(8)` 默认
-- **重试**: per-step `RetryConfig` (max + interval 支持 s/ms), 指数退避 (Phase A 简化:固定间隔)
-- **超时**: per-step `TimeoutConfig` + 全局 `workflow.timeoutSeconds`, 双重保护
-- **失败传播**: 步骤 X 失败 → 依赖 X 的所有下游步骤标记 skipped, 不阻塞独立分支
-- **Saga 补偿**: onFailure handler (Phase B 集成 `IServicePlugin`)
-- **测试覆盖**: `WorkflowEngineTest` 8 单测 (单步骤 + DAG 顺序 + 重试 + 循环依赖检测 + id 唯一性 + 并行层 + 全局超时)
-
-> **2026-10 历史清理**: `cloud-infra-codegen`（可选代码生成工具，零业务引用）已从仓库移除；相关历史记录见 git history 与 ROADMAP/CONTEXT 归档条目。
-
-## 🏢 多租户数据隔离 (M6-01, 2026-09)
-
-**链路**: 客户端 → Gateway `SecurityFilter.propagateTenantHeader` → 业务 `TenantContextFilter` → `TenantContext` (ThreadLocal) → `TenantSqlInterceptor` → SQL `WHERE tenant_id = ?`
-
-- **Schema**: V14 migration (9 张业务表 + tenant_id VARCHAR(50) + 11 索引)
-- **注解**: `@TenantFilter` (类级或方法级, column + rejectWhenMissing)
-- **拦截器链顺序**: Pagination → Tenant → DataScope (串联而非覆盖)
-- **零业务侵入**: 业务 Mapper 加类级 `@TenantFilter` 即可, 无需改 SQL
-- **可选启用**: `cloud-infra.tenant.enabled=false` 时 TenantContext.hasTenant() 短路, 兼容单租户模式
-- **Gateway 防御**: `SecurityFilter` 透传 `X-Tenant-Id` 时校验 `[a-zA-Z0-9\-_]{1,50}`, 阻断 CRLF 注入与过长 DoS
-
-## 🔁 统一幂等框架 (M6-02, 2026-09)
-
-**链路**: 客户端 → Controller (`@Idempotent`) → `IdempotentAspect` → `IdempotencyStore` → Redis (lock + status + response 三 key)
-
-- **双模式**: REJECT (默认, 防抖/拒绝二次) + REPLAY (返回首次结果, 网络重试/支付场景)
-- **Idempotency-Key 头**: RFC 草案风格 (兼容 X-Request-Token)
-- **幂等键要求 (2026-09-29 收紧)**: REJECT 可在缺 key 时回退 `userId + URI + body digest`;
-  **REPLAY 必须由客户端显式提供 key**, 否则切面直通不拦截。自动键无法区分"网络重试"与
-  "用户重复提交相同内容", 后者会拿到首次旧响应形成假成功 (2026-09-29 issue 27 决策 4)
-- **Redis 三 key**:
-  - `idempotency:{hash}:lock`     - SET NX EX 短锁 (30s), 防并发首次
-  - `idempotency:{hash}:status`   - IN_FLIGHT / COMPLETED
-  - `idempotency:{hash}:response` - JSON 响应体, REPLAY 缓存 (默认 86400s = 24h)
-- **异常路径**: REPLAY 模式下业务异常 → releaseLock, 不缓存 (允许调整参数重试)
-- **Redis 故障降级**: 所有 Redis 异常 warn log, 默认放行业务 (避免单点)
-- **业务应用**: AuthController.register 用 REPLAY 模式
-
-## 📨 Outbox 框架化 (M6-03, 2026-09)
-
-**链路**: 业务方法 (`@PublishOutbox`) → `PublishOutboxAspect` (`@Around`) → `OutboxEventPublisher.publishTransactional()` → outbox_event 表 → `OutboxEventDispatcher` 异步轮询 → Spring Cloud Stream
-
-- **`@EnableOutbox` 注解**: 业务模块加一行启用, `@Import(OutboxAutoConfiguration)` 触发装配 OutboxEventPublisher + Aspect Bean
-- **`@PublishOutbox` 注解**: 业务方法标注即自动入 outbox, SpEL 提取 aggregateId (`#root.userId` 模式), 业务异常不写入 (与业务表同事务)
-- **零侵入接入**: 兼容现有 `OutboxEventPublisher.publishTransactional()` 显式 API (annotation-driven / explicit 双轨)
-- **异常容错**: 序列化失败 warn log + 跳过 (不阻塞业务), Redis 不可用降级 (Dispatcher 启动期容错)
-- **测试覆盖**: PublishOutboxAspectTest 5 单测 (完整 publish + 默认值 + null 跳过 + 异常跳过 + 序列化失败跳过)
-
-## 🔀 业务编排引擎 (M6-04, 2026-09)
-
-**链路**: 流程定义 (JSON `Workflow` + `WorkflowStep` record) → `WorkflowEngine.execute()` → DAG 拓扑排序 → 同层并行 + 步骤级重试/超时 → `WorkflowResult`
-
-- **DAG 拓扑**: BFS 分层 (level 0 = 起点), 循环依赖自动检测 (抛 IllegalStateException)
-- **并行执行**: 同层 (无依赖) 步骤用 `CompletableFuture` 并行, `Executors.newFixedThreadPool(8)` 默认
-- **重试**: per-step `RetryConfig` (max + interval 支持 s/ms), 指数退避 (Phase A 简化:固定间隔)
-- **超时**: per-step `TimeoutConfig` + 全局 `workflow.timeoutSeconds`, 双重保护
-- **失败传播**: 步骤 X 失败 → 依赖 X 的所有下游步骤标记 skipped, 不阻塞独立分支
-- **Saga 补偿**: onFailure handler (Phase B 集成 `IServicePlugin`)
-- **测试覆盖**: `WorkflowEngineTest` 8 单测 (单步骤 + DAG 顺序 + 重试 + 循环依赖检测 + id 唯一性 + 并行层 + 全局超时)
+- **删除依据**: `cloud-infra-modules`/`cloud-infra-auth`/`cloud-infra-gateway`/`cloud-infra-api` 主代码对 `WorkflowEngine`/`WorkflowStepHandler` 引用为 0（grep 计数为据）
+- **复活条件**: 出现第二个真实业务用例时，先有业务场景再抽象（`AGENTS.md` 框架准入原则），不得直接恢复本章链路图
 
 ## ⚡ 关键设计决策 (ADR - Architecture Decision Records)
 - **决策 1**: 采用 **JDK 25 虚拟线程** $\rightarrow$ [理由: 消除传统线程池瓶颈，实现极高并发下的轻量级阻塞，提升吞吐量]

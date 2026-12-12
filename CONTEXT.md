@@ -89,34 +89,17 @@ M6-02 幂等 (仅 `AuthController.register` 1 处) 外, **业务引用均为 0**
 *   **业务应用**: `AuthController.register` 改 REPLAY 模式 (24h TTL, 网络重试场景).
 *   **测试矩阵**: framework-web 单测 30 + 集成 5 = 35 (新增 22), 全模块合计 **218 测试通过**.
 
-## ⚪ Recent Optimizations (2026-09) — M6-03 Outbox 框架化（业务引用 0 处）
-*   **@EnableOutbox 注解** (commit 7c5f8a3): 业务模块加一行 `@EnableOutbox` 即启用 Outbox, `@Import` 触发 `OutboxAutoConfiguration` 装配 `OutboxEventPublisher` Bean.
-*   **@PublishOutbox 注解 + AOP**: `PublishOutboxAspect` 用 `@Around` 拦截带注解的方法, SpEL 提取 aggregateId (`#root.userId` 模式), 事务提交后自动入 outbox_event 表. 业务异常不写入, 序列化失败不阻塞业务.
-*   **零业务侵入**: 兼容现有 `OutboxEventPublisher.publishTransactional()` 显式 API, 业务模块可选择注解驱动或显式调用.
-*   **测试**: `PublishOutboxAspectTest` 5 测试覆盖 (完整 publish + 默认值 + null 返回跳过 + 业务异常跳过 + 序列化失败跳过).
-*   **测试矩阵**: framework-mybatis 单测 21 (新增 5 Outbox Aspect), 全模块合计 **223 测试通过**.
+## ⚪ Recent Optimizations (2026-09)
+> 已处置: M6-03 Outbox 框架化（业务引用 0 处）。详见根 `ARCHITECTURE.md` 对应章节与 git history, 本文不再保留其实现细节。
 
-## ⚪ Recent Optimizations (2026-09) — M6-04 业务编排引擎 Phase A（业务引用 0 处）
-*   **流程定义** (commit pending): `Workflow`/`WorkflowStep`/`RetryConfig`/`TimeoutConfig` record, Jackson 序列化友好, JSON 步骤定义 + DAG 依赖.
-*   **引擎核心**: `WorkflowEngine` 同层并行执行 + BFS 拓扑排序 (无环 DAG) + 步骤级重试 + 超时 + 全局超时 + 失败传播 (依赖步骤跳过).
-*   **配套**: `WorkflowContext` (trigger + variables) + `WorkflowResult` (success/outputs/errors/skipped/durationMs).
-*   **测试**: `WorkflowEngineTest` 8 测试覆盖 (单步骤 + DAG 顺序 + 重试配置 + 失败传播 + 循环依赖检测 + 步骤 id 唯一性 + 并行层 + 全局超时).
-*   **测试矩阵**: common 33 (新增 8), 全模块合计 **231 测试通过**.
+## ⚪ Recent Optimizations (2026-09)
+> 已处置: M6-04 业务编排引擎 Phase A（业务引用 0 处）。详见根 `ARCHITECTURE.md` 对应章节与 git history, 本文不再保留其实现细节。
 
-## ⚪ Recent Optimizations (2026-09) — M6-04 业务编排引擎 Phase B（业务引用 0 处）
-*   **PluginStepHandler 集成** (commit pending): `WorkflowStepHandler` 接口 + `WorkflowStepHandlerRegistry` (启动自动扫描 @Component Bean, 按 "BeanName.methodName" 索引).
-*   **WorkflowEngine 注入 handlerInvoker**: `BiFunction<String, WorkflowContext, Object>` 委托, Phase A 用默认空实现, Phase B 接 Registry 自动查找.
-*   **Spring 集成**: `WorkflowEngineAutoConfiguration` (@ConditionalOnBean Registry) 注册 WorkflowEngine Bean, 业务模块用 `@Autowired WorkflowEngine` 即可.
-*   **测试**: `WorkflowStepHandlerIntegrationTest` 4 测试 (handler 真正调用 + 未注册异常 + 重试机制 + 输出保存).
-*   **测试矩阵**: framework-web 39 (新增 4 + 原 35), 全模块合计 **246 测试通过**.
+## ⚪ Recent Optimizations (2026-09)
+> 已处置: M6-04 业务编排引擎 Phase B（业务引用 0 处）。详见根 `ARCHITECTURE.md` 对应章节与 git history, 本文不再保留其实现细节。
 
-## ⚪ Recent Optimizations (2026-09) — M6-04 业务编排引擎 Phase C（业务引用 0 处）
-*   **变量传递** (commit pending): `WorkflowContext.setStepOutput(stepId, output)` 保存到 `variables["steps.{id}.output"]`, 后续步骤可通过 `ctx.getVariable(...)` 引用.
-*   **Saga 补偿**: `WorkflowStep.onFailure` handler 字符串 (如 "OrderPlugin.refund"), 步骤失败后 engine 自动调用 onFailure handler (独立 retry, 失败不阻断业务异常传播).
-*   **invokeHandler 增强**: 在 invoke 后自动保存 step output (Phase C 副作用, 兼容 Phase B 测试).
-*   **测试**: `WorkflowPhaseCTest` 3 测试 (step output 保存 + Saga 补偿 + 步骤链变量传递).
-*   **测试矩阵**: framework-web 33 单测 (新增 3 + 原 30), 全模块合计 **249 测试通过**.
-*   **M6-04 全部 3 阶段代码完成, 但业务零引用**: Phase A 引擎核心 (8) + Phase B Plugin 集成 (4) + Phase C Saga 补偿 (3) = 15 测试, **无任何业务模块使用**。当前判定为 `⚪ 已实现未启用`
+## ⚪ Recent Optimizations (2026-09)
+> 已处置: M6-04 业务编排引擎 Phase C（业务引用 0 处）。详见根 `ARCHITECTURE.md` 对应章节与 git history, 本文不再保留其实现细节。
 
 ## ⚪ Recent Optimizations (2026-09) — M6-05 OpenAPI 自动生成 Phase A（业务引用 0 处）
 *   **@EnableOpenApi 注解** (commit pending): 业务模块加一行启用统一 OpenAPI 配置 (@Import 触发).

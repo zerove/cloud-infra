@@ -76,6 +76,32 @@
           而不是把字面 @{argLine} 传给 JVM 导致启动失败。
         -->
         <argLine></argLine>
+
+        <!--
+          JaCoCo 覆盖门禁属性（规则结构在下方 pluginManagement 唯一定义，
+          各模块只声明本表属性值，禁止再复制 <limit> 块）。
+          默认值取现有各模块最宽口径，保证未登记阈值的模块行为不变；
+          已登记模块在各自 pom 的 <properties> 中覆盖为原数值。
+          第一阶段 0.35 对齐只对实测达标模块在本模块属性中上调，
+          未达标模块保持原数值并在优化报告中列补测缺口，禁止改阈值凑绿。
+            jacoco.line.minimum          BUNDLE 行覆盖下限
+            jacoco.missed.maximum        BUNDLE 未覆盖行数上限
+            jacoco.keypackage.minimum    PACKAGE 关键包行覆盖下限
+            jacoco.keypackages           关键包 include（冒号分隔的
+                                         org.jacoco 模式，模块自填）
+          关键包写法（2026-12-13 经字节码实证定论）:
+          匹配前经 JavaNames 把 '/' 转 '.', 故用点号写; '*' 变 '.*'，
+          故 "...service.*" 只圈到子包、圈不到根包自身 (无尾段不匹配)。
+          故每包必须双段: 根包精确名 + 子包通配, 如
+          com.cloudinfra.notification.service:com.cloudinfra.notification.service.*
+          多包之间用冒号分隔 (插件以 ':' 拼'或'; 逗号会被当字面字符)。
+          各模块关键包阈值按实测地板值棘轮登记 (见各模块 pom 注释),
+          只能随补测上调, 禁止下调凑绿。
+        -->
+        <jacoco.line.minimum>0.15</jacoco.line.minimum>
+        <jacoco.missed.maximum>1000</jacoco.missed.maximum>
+        <jacoco.keypackage.minimum>0.80</jacoco.keypackage.minimum>
+        <jacoco.keypackages>none.matching.package.*</jacoco.keypackages>
     </properties>
     <modules>
         <module>cloud-infra-bom</module>
@@ -618,6 +644,64 @@
                     <groupId>org.jacoco</groupId>
                     <artifactId>jacoco-maven-plugin</artifactId>
                     <version>0.8.16</version>
+                    <executions>
+                        <execution>
+                            <goals>
+                                <goal>prepare-agent</goal>
+                            </goals>
+                        </execution>
+                        <execution>
+                            <id>report</id>
+                            <phase>test</phase>
+                            <goals>
+                                <goal>report</goal>
+                            </goals>
+                        </execution>
+                        <execution>
+                            <id>coverage-check</id>
+                            <phase>test</phase>
+                            <goals>
+                                <goal>check</goal>
+                            </goals>
+                            <configuration>
+                                <rules>
+                                    <rule>
+                                        <element>BUNDLE</element>
+                                        <limits>
+                                            <limit>
+                                                <counter>LINE</counter>
+                                                <value>COVEREDRATIO</value>
+                                                <minimum>${jacoco.line.minimum}</minimum>
+                                            </limit>
+                                        </limits>
+                                    </rule>
+                                    <rule>
+                                        <element>BUNDLE</element>
+                                        <limits>
+                                            <limit>
+                                                <counter>LINE</counter>
+                                                <value>MISSEDCOUNT</value>
+                                                <maximum>${jacoco.missed.maximum}</maximum>
+                                            </limit>
+                                        </limits>
+                                    </rule>
+                                    <rule>
+                                        <element>PACKAGE</element>
+                                        <includes>
+                                            <include>${jacoco.keypackages}</include>
+                                        </includes>
+                                        <limits>
+                                            <limit>
+                                                <counter>LINE</counter>
+                                                <value>COVEREDRATIO</value>
+                                                <minimum>${jacoco.keypackage.minimum}</minimum>
+                                            </limit>
+                                        </limits>
+                                    </rule>
+                                </rules>
+                            </configuration>
+                        </execution>
+                    </executions>
                 </plugin>
             </plugins>
         </pluginManagement>

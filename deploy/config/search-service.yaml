@@ -6,8 +6,8 @@ spring:
   rabbitmq:
     host: cloud-rabbitmq
     port: 5672
-    username: ${RABBITMQ_USER:guest}
-    password: ${RABBITMQ_PASSWORD:guest}
+    username: ${RABBITMQ_USER:?}
+    password: ${RABBITMQ_PASSWORD:?}
     listener:
       simple:
         prefetch: ${RABBITMQ_PREFETCH:10}

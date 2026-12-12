@@ -31,14 +31,14 @@ This document serves as the master tracking list for the `cloud-infra` project, 
 | M6-01 多租户 | ~400 行 | **12 文件** (2026-12-11 并行分析实测类级 `@TenantFilter` 12 处, 部署三服务开关为真) | 🟢 (2026-10-01 升级, 见下) |
 | M6-02 幂等框架 | ~500 行 | **1** (`NotificationController.send` 的 `@Idempotent(REJECT)`, 部署开关为真; 2026-12-12 三证据齐备升格) | 🟢 (2026-12-12 升级, 见下) |
 | M6-03 Outbox | 已删 | **0** (框架代码已删, V21 迁移删除事件表) | ⛔ 已处置 |
-| M6-04 编排引擎 | 764 行 | **0** | ⚪ |
+| M6-04 编排引擎 | 已删（原 764 行） | **0** | ⛔ 已删除(2026-12-13) |
 | M6-05 OpenAPI | ~300 行 | **0** | ⚪ |
 | M6-06 Dashboard | 面板文件在场 | **0** (无业务引用证据) | ⚪ |
 | M7-01 SkyWalking | 部署态注入在场 | 6 模块 (段数据运行时证据未证实) | ⚠️ |
 | M7-02 gRPC | 345 行 | 1 (仅 system-module, 默认关闭) | ⛔ 冻结 |
 | M7-03 WebSocket | 组件完成 | notification-service (生产入口未验收, 见事项 25) | ⚠️ |
 
-**双口径 (2026-12-12 复核)**: 传统口径条目近全绿; 按完成定义口径, M6/M7 共 12 项中 🟢 真实完成 **2** 项 (M6-01、M6-02), ⚪ 未启用 3 项, ⚠️ 部分证实 2 项, ⛔ 冻结或已删 5 项。此前单写的「1/6」仅指 M6 六项分母, 与 M7 并表统计不一致, 自此以本表双口径为准。
+**双口径 (2026-12-13 复核)**: 传统口径条目近全绿; 按完成定义口径, M6/M7 共 12 项中 🟢 真实完成 **2** 项 (M6-01、M6-02), ⚪ 未启用 2 项, ⚠️ 部分证实 2 项, ⛔ 冻结或已删 6 项。此前单写的「1/6」仅指 M6 六项分母, 与 M7 并表统计不一致, 自此以本表双口径为准。M6-04 编排引擎于 2026-12-13 因零业务入口整删 (WorkflowEngine + WorkflowStepHandler + 自动配置共 12 文件), 由 ⚪ 转 ⛔, 故 ⚪ 3→2、⛔ 5→6。
 
 ### ✅ M6-01 于 2026-10-01 从 ⚠️ 升为 🟢
 
@@ -194,7 +194,7 @@ Feign 内部调用、MQ 消费、`@Scheduled` 任务均无登录主体，因此�
 | P1 | 守护推广 | `ControllerAuthorizationTest` 扩到 search/file/auth; opt-in 守护模式推广到其余框架组件 |
 | P1 | 存量 `🟢` 逐条复核 | 每条列出"运行时证据"一栏, 填不出可复现观测的降级。纯审计, 不改代码 |
 
-**维持冻结**: M6-03 Outbox、M6-04 编排引擎、M6-05 OpenAPI、M7-02 gRPC、M7-04/05/06 —— 不投入, 不删代码。
+**维持冻结**: M6-05 OpenAPI、M7-02 gRPC、M7-04/05/06 —— 不投入。M6-03 Outbox 已删 (V21)、M6-04 编排引擎已删 (2026-12-13), 不再适用冻结名单。
 
 ---
 
@@ -321,7 +321,7 @@ codegen 部分已于 2026-09-29 降级为 `⚪` 可选开发工具 (仅 1 张表
   - ⚪ **2026-09-29 决策**: 找到真实场景 (notification-service 分发) 后, **不接入本框架**, 继续暂停投入。改由通知表自身加 `dispatch_status` + 定时补扫承担, 详见下方 M7-08 与 issue 27 决策 2
   - ⚪ **2026-09-29 复核**: **业务模块 0 引用** (767 行)。Outbox 模式本身正确, 但无任何业务接入。需先找到真实的一致性敏感场景再启用
   - **2026-09-30 审计发现 opt-in 实际失效**: 四个组件都带 stereotype, 被 `scanBasePackages="com.cloudinfra"` 无条件装配进 5 个服务, `@ConditionalOnProperty` 形同虚设 (`OutboxEventPublisher` 上"显式声明避免依赖 @Service 扫描"的注释与代码事实相反)。后果: `search-service.yaml` 被迫长期保留一个**并不生效**的规避开关 (只管 `@Scheduled` 派发循环, 管不到 Bean 装配)。已修复: 去掉全部 stereotype, 只由 `OutboxAutoConfiguration` 注册并登记进 `AutoConfiguration.imports`; 删除失效开关与 `PlatformStarterProperties.Outbox` (50 行死配置); 加 `OutboxOptInTest` 守护
-- [x] ⚪ **M6-04 业务编排引擎** (commit 267fd77 + cab11fb + 6d363c9): WorkflowEngine (DAG 分层 + 并行 + 重试 + 步骤超时 + Saga 补偿) + WorkflowStepHandler SPI + 启动扫描注册
+- [x] ⛔ **M6-04 业务编排引擎** (commit 267fd77 + cab11fb + 6d363c9, 2026-12-13 已删除): WorkflowEngine (DAG 分层 + 并行 + 重试 + 步骤超时 + Saga 补偿) + WorkflowStepHandler SPI + 启动扫描注册。删除理由为零业务入口; 复活条件见准入原则 (第二个真实业务用例)。
   - ⚪ **2026-09-29 复核**: **业务模块 0 引用** (764 行, 含 17 项自测)。Saga 编排有真实价值, 但引擎无使用方。保留代码, 暂停投入
 - [x] ⚪ **M6-05 统一 OpenAPI** (commit 6e6a19e + a44df82 + d26d01e): @EnableOpenApi + OpenApiExporter 启动期 dump + build-openapi.sh 聚合
   - ⚪ **2026-09-29 复核**: **@EnableOpenApi 业务 0 处, OpenApiExporter 装配 0 处**。聚合脚本存在但无服务导出可供聚合

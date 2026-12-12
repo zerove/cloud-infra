@@ -24,6 +24,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
+      - name: Guard against committed secrets
+        # 密钥入库守护前置于 Maven 单测 (2026-12-13 接线): 零依赖脚本秒级
+        # 拦截明文/弱默认, 位置在 Checkout 之后、JDK 安装之前, 非 0 即终止。
+        run: python3 deploy/tests/test_no_committed_secrets.py
+
       - name: Set up JDK 25 (GraalVM Community)
         uses: graalvm/setup-graalvm@v1
         with:

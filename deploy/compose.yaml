@@ -376,7 +376,14 @@ services:
       - cloud-infra
     logging: *default-logging
 
+  # Jaeger 为可选追踪后端（2026-12-13 收敛）: 默认路径是 SkyWalking
+  # （6 个业务镜像 SW_AGENT_ENABLED=true、SW_AGENT_OAP 指向 skywalking-oap:11800，
+  #   E2E 在用），Jaeger 仅经 OTel Collector 的 otlp/jaeger exporter 接收
+  #   OTLP 4318/4317 流量，故降为 profile，一键启停见 deploy/README.md。
+  #   配置完整保留、未删除；不启 jaeger 时 otel-collector 的该 exporter
+  #   不可达、仅丢弃转发的 trace，不影响业务服务与 SkyWalking 链路。
   jaeger:
+    profiles: ["tracing-jaeger"]
     image: jaegertracing/all-in-one:latest
     restart: unless-stopped
     stop_grace_period: 30s
