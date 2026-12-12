@@ -2,11 +2,11 @@
 
 本文件为 OpenCode 代理提供该仓库的快速上手指南、核心指令及架构上下文。
 
-> **当前状态**: v1.0.0 (2026-09-01, 已发布) + M7-01 SkyWalking / M7-03 WebSocket 真实落地; M6 中仅多租户 (12 处类级 `@TenantFilter`, 2026-12-11 并行分析实测) 真正被业务使用且部署态开启; 幂等 REJECT 已在通知发送一处真实应用 (仍 ⚪, 待升格三证据); Outbox 已删除 (V21 迁移删除表); 编排/OpenAPI/Dashboard 仍为 `⚪ 已实现未启用`
-> **进度口径**: 按“完成 = 被业务使用”标准, M6/M7 达成率 **1/6**（不是 ROADMAP 上的接近全绿）。详见下方“项目级完成定义”
+> **当前状态**: v1.0.0 (2026-09-01, 已发布) + M7-01 SkyWalking / M7-03 WebSocket 真实落地; M6 中多租户 (12 处类级 `@TenantFilter`, 2026-12-11 并行分析实测) 与幂等 REJECT (通知发送一处真实应用, 2026-12-12 三证据齐备升格) 真正被业务使用且部署态开启; Outbox 已删除 (V21 迁移删除表); 编排/OpenAPI/Dashboard 仍为 `⚪ 已实现未启用`
+> **进度口径**: 按“完成 = 被业务使用”标准, M6/M7 共 12 项中 🟢 2 项 (M6-01 多租户、M6-02 幂等)、⚪ 3 项、⚠️ 2 项、⛔ 5 项（不是 ROADMAP 上的接近全绿）。详见下方“项目级完成定义”
 > **当前阶段**: 存量已足够, **不新增能力**, 转入价值验证期
 > **M5 里程碑**: 9 个 P0/M5-01..07 issues 全部 closed, 全部关键能力经过运行时实测
-> **M6 里程碑**: 6 项能力代码完成, 但仅 M6-01 多租户有业务引用。其余 5 项业务零引用, 已降级为 `⚪`
+> **M6 里程碑**: 6 项能力代码完成, 其中多租户与幂等有业务引用且有运行时证据; 其余 4 项业务零引用, 已降级为 `⚪`
 > **M7 里程碑**: M7-01 SkyWalking (agent 真实注入) + M7-03 WebSocket Phase A/B 完成; M7-02 gRPC 已冻结 (仅 1 个适配层、开关默认关闭、无第二业务模块, 暂停投入); M7-04/05/06 已冻结
 > **完整交接**: [docs/HANDOFF-2026-09-01.md](docs/HANDOFF-2026-09-01.md) (v1.0.0 正式版)
 > **session 总结**: `.scratch/2026-q3-roadmap/SESSION-SUMMARY-2026-09-29.md`
@@ -646,9 +646,9 @@ rg '@EnableOutbox|cloud-infra-codegen' --type java cloud-infra-modules cloud-inf
 # 1b. `⚪ Built,Unused` 不被业务使用 / `@Enable...` 未启用（业务模块期望 0）
 #   `@Idempotent`(M6-02): `@Idempotent` + `IdempotentAspect`(`@Aspect`,非 `@Component`,`@Around @annotation`,`@Pointcut com.cloudinfra..controller`) + `IdempotencyStore`(Redis) + `cloud-infra-starter` `IdempotentAutoConfiguration`(`@ConditionalOnProperty cloud-infra.idempotent.enabled=true matchIfMissing=false`,`@ConditionalOnMissingBean`,`AutoConfiguration.imports`,`@IdempotentAspect` 非 `@Component`,P0-2 已修,`IdempotentOptInTest`,`IdempotentAspectTest`);
 #     `@Idempotent(REJECT)`(默认) `setIfAbsent`->`GlobalException`,不需 `Idempotency-Key`,不受 `clientSupplied`,无假成功; `@Idempotent(REPLAY)` `IdempotencyStore(IN_FLIGHT/COMPLETED,SET NX EX)`,要 client key(`Idempotency-Key`/`X-Request-Token`)否则直通,`storeResponse`;
-#     **`@Idempotent(REJECT) applied=1 on `NotificationController.send`(notification-service,`cloud-infra.idempotent.enabled=true`; 非 `REPLAY`,非 `register`,无假成功); `M6-02` 仍 `⚪`(非 `🟢`,`M6/M7` 1/6; `@Idempotent` applied=1 ≠ `🟢`,需三证据+负向对照+`ROADMAP/AGENTS/quick_audit` 同步);** `@Idempotent(REPLAY) on `AuthController.register` 2026-09-29 移除(username UNIQUE + 无 `Idempotency-Key` + 假成功, issue27-4);
-#     `@Idempotent(REJECT)` allowed + not auto `🟢`; `@Idempotent(REPLAY)`/`@EnableOutbox`/`@EnableOpenApi` business=红; `@EnableOutbox`→0(P1-1 已修); `@EnableOpenApi` no-business; `@...expect 0` 同步.
-#   `WorkflowEngine`(`WorkflowEngineAutoConfiguration`,M6-04 `⚪`, `AGENTS removed` vs `⚪` 待 Phase0 定)/`OpenApiExporter`,`@EnableOutbox`,`@EnableOpenApi`,`IdempotentAspect`,`IdempotencyStore`,`@Idempotent` `⚪`(`@Idempotent(REJECT) applied=1` 不计 `🟢`)。
+#     **`@Idempotent(REJECT) applied=1 on `NotificationController.send`(notification-service,`cloud-infra.idempotent.enabled=true`; 非 `REPLAY`,非 `register`,无假成功); `M6-02` 已于 2026-12-12 升格 `🟢`(三证据齐备: 反射守护 `NotificationSendIdempotentWiringTest` + 机制面 `IdempotentRejectL3IT` + 端点触发 `NotificationSendIdempotentTriggerIT`, 负向对照删注解均变红; M6/M7 共 12 项 🟢 2 项);** `@Idempotent(REPLAY) on `AuthController.register` 2026-09-29 移除(username UNIQUE + 无 `Idempotency-Key` + 假成功, issue27-4);
+#     `@Idempotent(REJECT)` allowed; `@Idempotent(REPLAY)`/`@EnableOutbox`/`@EnableOpenApi` business=红; `@EnableOutbox`→0(P1-1 已修); `@EnableOpenApi` no-business; `@...expect 0` 同步.
+#   `WorkflowEngine`(`WorkflowEngineAutoConfiguration`,M6-04 `⚪`, `AGENTS removed` vs `⚪` 待 Phase0 定)/`OpenApiExporter`,`@EnableOutbox`,`@EnableOpenApi`,`IdempotentAspect`,`IdempotencyStore`,`@Idempotent` 中除 REJECT 一处应用外仍 `⚪`(`@Idempotent(REPLAY)` 假成功不计 `🟢`)。
 #   注意 raw `rg` 也会匹配注释/javadoc(`@Idempotent(REPLAY)` 移除注释、`@Idempotent(...)` 文档); 一键固化版过滤 + scanner 健壮 + 负向对照:
 #   `rg '@Idempotent\(|@EnableOutbox\(|@EnableOpenApi\(|WorkflowEngine|OpenApiExporter' --type java cloud-infra-modules cloud-infra-auth  # 期望 0(src/main; 忽略注释)
 #   bash deploy/tests/quick_audit.sh            # 站 1a removed + 1b `⚪` + scanner + 站2/3
