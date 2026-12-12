@@ -588,6 +588,20 @@
                         <rulesets>
                             <ruleset>${maven.multiModuleProjectDirectory}/pmd-ruleset.xml</ruleset>
                         </rulesets>
+                        <!--
+                          2026-12-12: 排除 **生成代码** (与上方 checkstyle 同口径)。
+                          起因: 本分支把 pmd check 目标绑到 verify 后, framework-grpc
+                          冒出 36 项违规 —— 经报告核实全部位于
+                          target/generated-sources/protobuf/** (protoc 产物:
+                          PreserveStackTrace / MissingOverride / AssignmentInOperand /
+                          SuspiciousOctalEscape), 该模块手写代码零违规。
+                          生成代码一行都改不了、也不该由人改, 规则不该为它让步,
+                          故与 checkstyle 一致用 excludeRoots 排除生成源码根,
+                          而不是给已冻结的 framework-grpc 登记整模块豁免。
+                        -->
+                        <excludeRoots>
+                            <excludeRoot>${project.build.directory}/generated-sources</excludeRoot>
+                        </excludeRoots>
                     </configuration>
                 </plugin>
                 <plugin>
