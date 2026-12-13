@@ -128,3 +128,8 @@ public LoginResult login(LoginRequest req) {
 - 现有 `OutboxEventPublisher`/`OutboxEventDispatcher`/`OutboxEventRepository` (framework-mybatis/outbox)
 - V2__outbox_event.sql (Flyway)
 - M6-01 (commit 17ee31a) + M6-02 (commit b79d5e2) 已完成
+## 后续处置 (2026-12-13 对账补记)
+
+- 本 issue 的"已上线"结论已失效: Outbox 框架代码已整体删除, V21 迁移删除事件表, 业务零引用。
+- 当前标记: ⛔ 已处置 (见 ROADMAP「按被使用标准重算」表 M6-03 行)。
+- 复活条件: 出现真实一致性敏感业务场景且能说清使用方, 再按框架准入原则评估。

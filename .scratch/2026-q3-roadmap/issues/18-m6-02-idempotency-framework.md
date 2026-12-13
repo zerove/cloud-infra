@@ -156,3 +156,8 @@ idempotency:{keyHash}:error     -> JSON {exceptionClass, message}
 - PRD M6-02 (`.scratch/2026-q3-roadmap/PRD.md`)
 - 现有 `IdempotentAspect` (cloud-infra-framework/framework-web)
 - M6-01 多租户数据隔离 (commit 17ee31a, 已 closed)
+## 对账补记 (2026-12-13)
+
+- 本 issue 原"AuthController.register 改 REPLAY"已于 2026-09-29 移除 (username UNIQUE + 无 Idempotency-Key + 假成功, issue 27 决策 4)。
+- 当前真实业务应用点仅一处: `NotificationController.send` 的 `@Idempotent(REJECT)` (notification-service, 开关开启), 2026-12-12 三证据齐备升格 🟢。
+- REPLAY 模式仍无业务应用, 不计入完成; 框架其余部分维持 ⚪ 口径 (见 ROADMAP M6-02 行)。
