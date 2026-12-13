@@ -1056,6 +1056,12 @@ services:
     # 对齐到可读该卷的 RELEASE.2025-06-13 (本地 podman 以该镜像完成轮换并验证)。
     image: minio/minio:RELEASE.2025-06-13T11-33-47Z
     container_name: cloud-minio
+    # 存量卷由轮换时的 keep-id 映射写入, 卷内文件属主为宿主 uid 1000;
+    # 镜像默认用户 minio-user 在默认 userns 下看不到写权限 (2026-12-14 实测
+    # FATAL Unable to write to the backend)。keep-id 让卷内 uid 1000 与
+    # 容器内 minio-user 对齐, 与轮换验证时一致。仅 rootless 本地有效,
+    # rootful/Kubernetes 部署忽略该键。
+    userns_mode: keep-id
     mem_limit: 512m
     ports:
       - "9010:9000"
