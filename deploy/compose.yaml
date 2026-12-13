@@ -458,6 +458,7 @@ services:
       #   2026-10-03 实测 ProviderNotFoundException 崩溃循环), 故不用 h2/elasticsearch。
       #   skywalking 库由 postgres-init/01-create-skywalking-db.sql 在数据目录
       #   首次初始化时预建 (已有 pgdata 卷的环境不会补跑, 需手工建库)。
+      # 守护测试 [8] 靠删除该行构造"未解析出选择器"场景, 误删即触发断言。
       - SW_STORAGE=postgresql
       - SW_JDBC_URL=jdbc:postgresql://cloud-postgres:5432/skywalking
       - SW_DATA_SOURCE_USER=${POSTGRES_USER:-postgres}

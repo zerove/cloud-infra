@@ -101,144 +101,149 @@ else
 fi
 echo
 
-# ---- 1. 当前仓库状态: OAP 与 search 共用 ES 9 → 必须 exit 1 ----
-echo "[1] 真实仓库状态（OAP 与 search 共用 ES 9）应硬失败"
+# ---- 1. 当前仓库状态: OAP 已切 PostgreSQL → 必须 exit 0 ----
+# 2026-12-13 收口: OAP 存储由 elasticsearch 改为 postgresql (compose
+#   SW_STORAGE=postgresql 与 selector 默认值同为 postgresql)。旧[1]的
+#   "共用 ES 9 应硬失败"判据已收敛为存储选择器一致性检查 —— 真实仓库
+#   现在应当**通过**; 任何一处回落 elasticsearch/h2 由 [2]/[3]/[9] 负向对照。
+echo "[1] 真实仓库状态（OAP 已切 PostgreSQL, 双处选择器一致）应通过"
 fresh
-assert_rc "共用 ES 9" 1
-assert_output "共用 ES 9" "SkyWalking 仅支持 ES 7/8"
-assert_not_passing "共用 ES 9" "已通过双实例分离"
+assert_rc "真实仓库(PG)" 0
+assert_output "真实仓库(PG)" "存储选择器一致"
 echo
 
-# ---- 2. 负向对照: 指向不存在的服务（旧版会假绿） ----
-echo "[2] 指向不存在的服务名 → 必须 exit 1（旧版此处报绿）"
-sed -i 's#SW_STORAGE_ES_CLUSTER_NODES=cloud-elasticsearch:#SW_STORAGE_ES_CLUSTER_NODES=cloud-elasticsearch-sw:#' "$COMPOSE"
-assert_rc "不存在的服务" 1
-assert_output "不存在的服务" "不存在对应服务"
-assert_not_passing "不存在的服务" "已通过双实例分离"
+# ---- 2. 负向对照: compose 侧改回 elasticsearch（旧存储, ES 9 不兼容）----
+echo "[2] compose SW_STORAGE 改回 elasticsearch → 必须 exit 1"
 fresh
-echo
-
-# 往 compose 副本里注入一个「独立 ES 服务」并让 OAP 指向它。
-# ⚠️ 抽成函数的原因: 这个注入**不是**一条 sed —— 它要先在
-#    `  elasticsearch:` 服务块之前插入一个全新的服务块。
-#    早期版本把它写成 `sed 's|image: elasticsearch:8.18.0|...|'`,
-#    而该字面量只在**注入之后**才存在, 于是用例 4/7/8 的 sed 全部
-#    静默无操作, 测试自己"通过"了但什么都没测。
-#    这正是第 6 类假绿: **探针失效被读成了通过**(见第八课补记)。
-#    凡是注入有前置条件的, 就不能靠 sed 替换一个当前不存在的字面量。
-inject_separate_es() { # 版本标签
-  # ⚠️ 必须先重置副本。若不重置, 而上一个用例已经注入过一个
-  #    `elasticsearch-sw`, 这里会再插一个 → 同一 compose 里两个同名服务,
-  #    下游 awk 取到**第一个**(旧版本) 而不是刚注入的 → 该红的不红。
-  #    即"函数假定自己被调用的初始状态", 而调用方没保证。
-  fresh
-  python3 - "$COMPOSE" "$1" <<'PY'
+python3 - "$COMPOSE" <<'PYEOF'
 import sys
-p, tag = sys.argv[1], sys.argv[2]
+p = sys.argv[1]
 s = open(p, encoding='utf-8').read()
-i = s.index('\n  elasticsearch:')
-s = s[:i] + f'''
-
-  elasticsearch-sw:
-    image: elasticsearch:{tag}
-    container_name: cloud-elasticsearch-sw
-    environment:
-      - discovery.type=single-node
-      - xpack.security.enabled=false
-''' + s[i:]
-s = s.replace('SW_STORAGE_ES_CLUSTER_NODES=cloud-elasticsearch:',
-              'SW_STORAGE_ES_CLUSTER_NODES=cloud-elasticsearch-sw:')
+i = s.index('skywalking-oap:')
+j = s.index('- SW_STORAGE=postgresql', i) + len('- ')
+s = s[:j] + 'SW_STORAGE=elasticsearch' + s[j+len('SW_STORAGE=postgresql'):]
 open(p, 'w', encoding='utf-8').write(s)
-PY
-  # 注入后自检: 注入失败就立刻失败, 不能带着未生效的副本去断言被测行为
-  grep -q "image: elasticsearch:$1" "$COMPOSE" || {
-    red "❌ inject_separate_es($1) 未生效 —— 测试自身失效"; exit 2; }
-  grep -q "cloud-elasticsearch-sw:9200" "$COMPOSE" || {
-    red "❌ OAP 未指向新实例 —— 测试自身失效"; exit 2; }
-}
-
-# ---- 3. 正向: 独立 ES 8 实例 → 必须 exit 0 ----
-echo "[3] OAP 指向独立 ES 8 实例 → 必须 exit 0"
-inject_separate_es 8.18.0
-assert_rc "独立 ES 8" 0
-assert_output "独立 ES 8" "已通过双实例分离"
-fresh
+PYEOF
+grep -q "SW_STORAGE=elasticsearch" "$COMPOSE" || { red "❌ [2] 注入未生效 —— 测试自身失效"; exit 2; }
+assert_rc "compose 改回 ES" 1
+assert_output "compose 改回 ES" "存储选择器不一致或不为 postgresql"
 echo
 
-# ---- 4. 负向对照: 分离了但两边都是 ES 9 → 必须 exit 1 ----
-echo "[4] 分离了但两边都是 ES 9 → 必须 exit 1（'分离'不等于'解决冲突'）"
-inject_separate_es 9.0.3
-assert_rc "双 ES 9" 1
-# 断言消息而非退出码: 双 ES 9 现在由**白名单**分支拦下(而不是原来的 9.x 黑名单),
-# 文案是"不在 SkyWalking 支持范围内"。只断言 exit 1 不够 ——
-# 用例 7 的四个"非 7/8"配置走的是同一个分支, 需要区分二者。
-assert_output "双 ES 9" "不在 SkyWalking 支持范围内"
-assert_not_passing "双 ES 9" "已通过双实例分离"
+# ---- 3. 负向对照: selector 侧改回 elasticsearch（双处不一致）----
+echo "[3] selector 默认值改回 elasticsearch → 必须 exit 1（双处不一致）"
 fresh
+sed -i 's#${SW_STORAGE:postgresql}#${SW_STORAGE:elasticsearch}#' "$CONFIG"
+grep -q 'selector: ${SW_STORAGE:elasticsearch}' "$CONFIG" || { red "❌ [3] 注入未生效 —— 测试自身失效"; exit 2; }
+assert_rc "selector 改回 ES" 1
+assert_output "selector 改回 ES" "存储选择器不一致或不为 postgresql"
 echo
 
-# ---- 5. 负向对照: 版本声明与 compose 错配 ----
-echo "[5] 配置头部版本声明与 compose 错配 → 必须 exit 1"
+# ---- 4. 负向对照: 两处齐改回 elasticsearch → 仍必须 exit 1（与 ES 9 不兼容史） ----
+echo "[4] 双处齐改回 elasticsearch → 必须 exit 1（ES 9 与 OAP 10.1.0 不兼容）"
+fresh
+python3 - "$COMPOSE" <<'PYEOF'
+import sys
+p = sys.argv[1]
+s = open(p, encoding='utf-8').read()
+i = s.index('skywalking-oap:')
+j = s.index('- SW_STORAGE=postgresql', i) + len('- ')
+s = s[:j] + 'SW_STORAGE=elasticsearch' + s[j+len('SW_STORAGE=postgresql'):]
+open(p, 'w', encoding='utf-8').write(s)
+PYEOF
+sed -i 's#${SW_STORAGE:postgresql}#${SW_STORAGE:elasticsearch}#' "$CONFIG"
+grep -q "SW_STORAGE=elasticsearch" "$COMPOSE" || { red "❌ [4] compose 注入未生效 —— 测试自身失效"; exit 2; }
+grep -q 'selector: ${SW_STORAGE:elasticsearch}' "$CONFIG" || { red "❌ [4] selector 注入未生效 —— 测试自身失效"; exit 2; }
+assert_rc "双处齐改回 ES" 1
+assert_output "双处齐改回 ES" "SkyWalking 仅支持 ES 7/8"
+echo
+
+# ---- 5. 负向对照: 双处齐改 h2 → 必须 exit 1（镜像无 storage-h2-plugin, 必崩）----
+echo "[5] 双处齐改 h2 → 必须 exit 1（镜像无 h2 provider）"
+fresh
+python3 - "$COMPOSE" <<'PYEOF'
+import sys
+p = sys.argv[1]
+s = open(p, encoding='utf-8').read()
+i = s.index('skywalking-oap:')
+j = s.index('- SW_STORAGE=postgresql', i) + len('- ')
+s = s[:j] + 'SW_STORAGE=h2' + s[j+len('SW_STORAGE=postgresql'):]
+open(p, 'w', encoding='utf-8').write(s)
+PYEOF
+sed -i 's#${SW_STORAGE:postgresql}#${SW_STORAGE:h2}#' "$CONFIG"
+assert_rc "双处齐改 h2" 1
+assert_output "双处齐改 h2" "storage-h2-plugin"
+echo
+
+# ---- 6. 负向对照: 版本声明与 compose 错配 ----
+echo "[6] 配置头部版本声明与 compose 错配 → 必须 exit 1"
+fresh
 sed -i 's#skywalking-oap-server:10.1.0#skywalking-oap-server:9.7.0#' "$CONFIG"
 assert_rc "版本声明错配" 1
-assert_not_passing "版本声明错配" "已通过双实例分离"
-fresh
+# 历史[6]曾断言不得输出"已通过双实例分离"的旧绿色结论; 现判据下对应的
+# 绿色结论是"存储选择器一致"。但本场景只改版本声明、选择器仍一致,
+# 存储节照样打印该结论属实情而非假绿 —— 真正的守护是中间那行
+# `[[ ALL_OK==1 && ES_OK==1 ]] || exit 1` 必须因 HEADER_OK=0 退 1。
+# 故只断言退出码, 不误伤这一仍成立的结论。
+assert_output "版本声明错配" "版本声明与 compose 不一致"
 echo
 
-# ---- 6. 门禁自身不能被开关绕过 ----
-echo "[6] SKIP_IMAGE_PROBE=1 不得跳过 ES 检查"
-# 若实现回退成"跳过即 exit 0", 则第 1 条路径在开启该开关后会变绿 —— 那就是假绿。
-# 这里显式再确认一次, 并要求脚本**说明**它跳过了什么。
-if grep -q "第 4/5 节(ES 版本、UI 版本)仍会执行" "$SCRIPT"; then
-  green "  ✅ 脚本明确声明跳过范围不含 ES/UI 检查"; PASS=$((PASS+1))
+# ---- 7. 门禁自身不能被开关绕过 ----
+echo "[7] SKIP_IMAGE_PROBE=1 不得跳过存储兼容检查"
+if grep -q "第 4/5 节(存储选择器、UI 版本)仍会执行" "$SCRIPT"; then
+  green "  ✅ 脚本明确声明跳过范围不含存储/UI 检查"; PASS=$((PASS+1))
 else
-  red "  ❌ 缺少'跳过范围'声明 —— 无法确认 ES 检查没被一并跳过"; FAIL=$((FAIL+1))
+  red "  ❌ 缺少'跳过范围'声明 —— 无法确认存储检查没被一并跳过"; FAIL=$((FAIL+1))
 fi
 echo
 
-# ---- 7. 黑名单改白名单: 非 7/8 的镜像不得静默放行 ----
-# ⚠️ 这是本次新增的第 6 类假绿（"不知道的东西被当成了对的东西"）:
-#   原判据只排除 ^9\. 的**黑名单**, 于是 opensearch:2.11 / 无 tag 的
-#   :latest / 任何拼写错误都会走进 green 分支。
-# 逐个都要判红 —— 它们各自的失败理由不同, 缺一个就有漏网路径:
-#   elasticseach:8.18.0 拼写错误  : 版本号合法但镜像名错, 黑名单完全看不见
-#   es:8                        : tag 合法但镜像名错
-#   elasticsearch:latest        : 无版本, 未来可能变成 9.x
-#   opensearch:2.11.1           : 源自 ES 7.10.2 但协议不兼容
-echo "[7] 白名单: 非 7/8 的 OAP ES 镜像必须 exit 1"
-for bad in "opensearch:2.11.1" "elasticsearch:latest" "elasticseach:8.18.0" "es:8"; do
-  fresh
-  python3 - "$COMPOSE" "$bad" <<'PY'
-import sys
-p, img = sys.argv[1], sys.argv[2]
-s = open(p, encoding='utf-8').read()
-i = s.index('\n  elasticsearch:')
-s = s[:i] + f'''
-
-  elasticsearch-sw:
-    image: {img}
-    container_name: cloud-elasticsearch-sw
-''' + s[i:]
-s = s.replace('SW_STORAGE_ES_CLUSTER_NODES=cloud-elasticsearch:',
-              'SW_STORAGE_ES_CLUSTER_NODES=cloud-elasticsearch-sw:')
-open(p, 'w', encoding='utf-8').write(s)
-PY
-  # 注入未生效即判测试自身失效 —— 不得带着未生效的副本去断言被测行为
-  if ! grep -q "image: $bad" "$COMPOSE"; then
-    red "  ❌ 未能注入 '$bad' —— 测试自身失效, 不能当作被测行为"; FAIL=$((FAIL+1)); continue
-  fi
-  assert_rc "白名单 $bad" 1
-  assert_not_passing "白名单 $bad" "已通过双实例分离"
-done
+# ---- 8. 负向对照: 未解析出选择器 → 必须 exit 1（查不到 ≠ 放行） ----
+# 旧脚本"查不到就不下结论"的默认放行曾让缺变量配置绿灯通过。本节删掉
+# compose 侧 SW_STORAGE 行, 断言存储节以"未解析出存储选择器"硬失败,
+# 且不得输出"存储选择器一致"的绿色结论。
+echo "[8] 删 compose SW_STORAGE 行 → 必须 exit 1（查不到不等于放行）"
 fresh
+# ⚠️ 本行删除针对**环境项**而非注释行: compose 里同名字段只在 OAP
+#   environment 块出现一次, 注释中提及该键者不在删除范围 (守护测试[8]说明)。
+python3 - "$COMPOSE" <<'PYEOF'
+import sys
+p = sys.argv[1]
+lines = open(p, encoding='utf-8').read().splitlines(keepends=True)
+i = next(idx for idx, l in enumerate(lines) if l.strip().startswith('- SW_STORAGE=postgresql'))
+del lines[i]
+open(p, 'w', encoding='utf-8').write(''.join(lines))
+PYEOF
+if grep -q "^- SW_STORAGE=\|^- SW_STORAGE=" "$COMPOSE"; then
+  red "❌ [8] 删除未生效 —— 测试自身失效"; exit 2
+fi
+if grep -q "^      [-] SW_STORAGE=" "$COMPOSE"; then
+  red "❌ [8] 删除未生效 —— 测试自身失效"; exit 2
+fi
+assert_rc "选择器缺失" 1
+assert_output "选择器缺失" "未解析出存储选择器"
 echo
 
-# ---- 8. 白名单的反向: 7.x 必须仍然放行 ----
-# 白名单收紧可能写过头。若把合法的 7.x 也判红, 就是"修复引入新缺陷"。
-echo "[8] ES 7.x 仍在官方支持范围内, 必须 exit 0（防白名单写过头）"
-inject_separate_es 7.17.28
-assert_rc "ES 7.x 放行" 0
-assert_output "ES 7.x 放行" "已通过双实例分离"
+# ---- 9. 历史判据回收（ES 双实例/白名单）→ 非 PG 存储一律 exit 1 ----
+# 旧实现曾支持的两种合法形态 (独立 ES 8 / ES 7.x) 已随切 PG 一并废止:
+# 本仓不再保留独立 ES 实例, 任何 elasticsearch 选择器都判红 —— 这正是
+# 与 test_skywalking_storage_compat.py 的硬契约 (selector=elasticsearch
+# 直接判红) 对齐: 即使把 compose 指向独立 ES 8, 选择器仍不是 postgresql。
+echo "[9] 指向独立 ES 8 实例(选择器仍写 elasticsearch) → 必须 exit 1"
+fresh
+python3 - "$COMPOSE" <<'PYEOF'
+import sys
+p = sys.argv[1]
+s = open(p, encoding='utf-8').read()
+i = s.index('\n  elasticsearch:')
+blk = "\n\n  elasticsearch-sw:\n    image: elasticsearch:8.18.0\n    container_name: cloud-elasticsearch-sw\n    environment:\n      - discovery.type=single-node\n      - xpack.security.enabled=false\n"
+s = s[:i] + blk + s[i:]
+j = s.index('SW_STORAGE=postgresql')
+s = s[:j] + 'SW_STORAGE=elasticsearch' + s[j+len('SW_STORAGE=postgresql'):]
+open(p, 'w', encoding='utf-8').write(s)
+PYEOF
+sed -i 's#${SW_STORAGE:postgresql}#${SW_STORAGE:elasticsearch}#' "$CONFIG"
+grep -q "image: elasticsearch:8.18.0" "$COMPOSE" || { red "❌ [9] 独立实例注入未生效 —— 测试自身失效"; exit 2; }
+assert_rc "独立 ES 8 旧形态" 1
+assert_output "独立 ES 8 旧形态" "存储选择器不一致或不为 postgresql"
 fresh
 echo
 

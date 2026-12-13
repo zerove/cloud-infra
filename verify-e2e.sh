@@ -677,29 +677,26 @@ echo "[前置] 检查 OTel pipeline 引用完整性 ..."
 check_otel_pipeline_refs || exit 1
 echo
 
-# ── 前置门禁: SkyWalking OAP 配置对齐（静态）───────────────────────────
+# ── 前置门禁: SkyWalking OAP 配置对齐（静态，阻断）────────────────────
 # 判定门禁脚本必须被真实调用并接线（第四类假门禁）。本检查为静态比对，
-# 不碰容器/网络。当前 origin/master 上 SW OAP 与 search 共用 ES 9.x，
-# 与脚本的严格对齐要求存在已知偏差；为避免阻断本分支 E2E，此处仅告警
-# 不阻断，但保留可见输出与真实调用点（后续分离 ES 实例后应恢复阻断）。
+# 不碰容器/网络。2026-12-13 OAP 存储已切 PostgreSQL（compose 与 selector
+# 双处一致，test_skywalking_storage_compat 守护），脚本现判存储选择器
+# 一致性 + 镜像/模块对齐，真实仓库可达 exit 0 —— 按 issue 37 收敛先决
+# 条件升为阻断：rc=1 错配与 rc=2 用法/环境错误均不再降级放行。
 check_sw_oap_config() {
   local out rc
   out=$(bash "$SCRIPT_DIR/deploy/tests/check_sw_oap_config.sh" 2>&1); rc=$?
   printf '%s\n' "$out" | sed 's/^/  /'
-  if [ "$rc" -eq 1 ]; then
-    echo "  WARN SkyWalking OAP 配置与当前部署态不完全对齐（已知：与 search 共用 ES 9.x）；本次不阻断，待独立 ES/配置收敛后恢复阻断" >&2
-    return 0
-  fi
-  if [ "$rc" -eq 2 ]; then
-    echo "  WARN check_sw_oap_config.sh 返回用法/环境错误(rc=2)，本次未判定" >&2
-    return 0
+  if [ "$rc" -ne 0 ]; then
+    fail "SkyWalking OAP 配置检查未通过 (rc=$rc)，见上方脚本输出"
+    return 1
   fi
   ok "SkyWalking OAP 配置与镜像 tag 对齐"
   return 0
 }
 
-echo "[前置] 检查 SkyWalking OAP 配置对齐 (静态, 当前非阻断) ..."
-check_sw_oap_config || true
+echo "[前置] 检查 SkyWalking OAP 配置对齐 (静态, 阻断) ..."
+check_sw_oap_config || exit 1
 echo
 
 # ── 前置门禁: AGENTS.md 课次表格结构（静态, advisory）──────────────────

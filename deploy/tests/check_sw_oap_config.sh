@@ -102,11 +102,12 @@ if [[ "${SKIP_IMAGE_PROBE:-0}" == "1" ]]; then
   yellow "SKIP_IMAGE_PROBE=1 —— 跳过模块清单比对"
   echo
   echo "──────────────────────────────────────────────"
-  echo "跳过的是**模块清单**比对; 第 4/5 节(ES 版本、UI 版本)仍会执行。"
-  echo "原因: ES 冲突会导致 OAP **必然**启动失败 (已实测 100%),"
+  echo "跳过的是**模块清单**比对; 第 4/5 节(存储选择器、UI 版本)仍会执行。"
+  echo "原因: 存储选择器错配 (ES 9 冲突 / h2 无 provider) 会导致 OAP **必然**启动失败 (已实测 100%),"
   echo "      它不依赖镜像内配置, 不该被'跳过模块比对'一并带过。"
   echo "      本节 2026-10-03 修复过一个真实假绿: 早前这里直接 exit 0,"
-  echo "      导致 SKIP_IMAGE_PROBE=1 时 ES 冲突检查从未被执行过。"
+  echo "      导致 SKIP_IMAGE_PROBE=1 时存储兼容检查从未被执行过。"
+  echo "      2026-12-13 OAP 切 PostgreSQL 后, 旧 ES 双实例判据收敛为存储选择器一致性检查。"
 fi
 
 if [[ "${SKIP_IMAGE_PROBE:-0}" != "1" ]]; then
@@ -163,130 +164,44 @@ echo
 
 [[ "$HEADER_OK" == "1" && "$MODULES_OK" == "1" ]] || exit 1
 
-# ---------- 4. ES 版本兼容 (SkyWalking 只支持 ES 7/8) ----------
-# 默认"无冲突": 若 compose 里既没解析出 ES 版本, 也不构成冲突场景,
-# 不应因此判红 —— 保持"查不到就不下结论", 而不是"查不到就报错"。
-ES_OK=1
-# 官方文档 main 分支 backend-storage 明确写 "ElasticSearch 7 and 8"。
-# 而本仓库 ES 需与 search 服务的 Spring Data ES 9.x 客户端对齐 (ES 9)。
-# 两者冲突时 OAP 启动抛:
-#   java.lang.UnsupportedOperationException: Unsupported version: ElasticSearch 9.0
-# 该检查只做**静态预警**, 不代替真实启动验证。
+# ---------- 4. 存储兼容 (SkyWalking 只支持 ES 7/8, 本仓 OAP 已切 PostgreSQL) ----------
+# 历史背景 (2026-12-13 收口): OAP 曾与 search 共用 ES 9.0.3, 而 SkyWalking
+#   只支持 ES 7/8, OAP 启动抛 Unsupported version: ElasticSearch 9.0 +
+#   ProviderNotFoundException(storage:h2) 双重必崩。2026-12-13 已把 OAP 存储
+#   切为 PostgreSQL (compose SW_STORAGE=postgresql, selector 默认同为
+#   postgresql, 由 test_skywalking_storage_compat.py 守护双处一致)。
+# 本节随之收敛为**存储选择器一致性**检查, 取代旧"ES 双实例分离"判据:
+#   - compose 的 SW_STORAGE 与 selector 默认值必须同为 postgresql;
+#   - 任一处回落 elasticsearch/h2/空值即硬失败 (镜像无 h2 provider 必崩;
+#     ES 9 与 OAP 10.1.0 不兼容);
+#   - 未解析出任一值同样硬失败 —— "查不到就不下结论"曾让旧检查在缺变量时
+#     静默放行 (见 SKIP 分支教训), 存储形态缺失时必须响。
+# 旧判据 (双 ES 分离/白名单 7-8) 的负向对照见 test_check_sw_oap_config.sh
+#   的 [2]/[3]/[9]: 把任一处改回 elasticsearch 必须 exit 1。
 if [[ -f "$COMPOSE_FILE" ]]; then
-  ES_IMAGE="$(awk '
-    /^  elasticsearch:/ {inblk=1; next}
-    inblk && /^  [a-zA-Z0-9_-]+:/ {inblk=0}
-    inblk && $1=="image:" {print $2; exit}
-  ' "$COMPOSE_FILE" | sed 's/.*://')"
+SW_STORAGE_COMPOSE="$(awk '
+  /^  skywalking-oap:/ {inblk=1; next}
+  inblk && /^  [a-zA-Z0-9_-]+:/ {inblk=0}
+  inblk && $0 ~ /SW_STORAGE=/ && $0 !~ /^[[:space:]]*#/ {
+    line=$0; sub(/.*SW_STORAGE=/, "", line); sub(/[^A-Za-z0-9_-].*/, "", line); print line; exit
+  }
+' "$COMPOSE_FILE")"
+SW_STORAGE_SELECTOR="$(sed -n 's/.*selector:[[:space:]]*${SW_STORAGE:\([^}]*\)}.*/\1/p' "$CONFIG_FILE" | head -1)"
 
-  if [[ "$ES_IMAGE" =~ ^9\. ]]; then
-    # OAP 实际连的是哪个 ES, 取决于 SW_STORAGE_ES_CLUSTER_NODES 指向的服务名。
-    # 若该变量指向的就是这个 ES 9 实例, 则是真冲突; 若指向另一个 (ES 7/8)
-    # 实例, 则是**已正确分离**的双 ES 布局 —— 不能一律报红。
-    SW_ES_NODES="$(awk '
-      /^  skywalking-oap:/ {inblk=1; next}
-      inblk && /^  [a-zA-Z0-9_-]+:/ {inblk=0}
-      inblk && /SW_STORAGE_ES_CLUSTER_NODES=/ {
-        sub(/.*SW_STORAGE_ES_CLUSTER_NODES=/, ""); print; exit
-      }
-    ' "$COMPOSE_FILE")"
-
-    # 取主机名部分(去掉 :9200), 与 ES 服务名比对
-    SW_ES_HOST="${SW_ES_NODES%%:*}"
-
-    # 1) 定位 OAP 目标对应的 compose 服务块
-    #    不能只比字符串: 目标主机必须**真实对应一个 Compose 服务**, 否则
-    #    把值改成任意不存在的名字同样能"骗过"检查 (2026-10-03 实测假绿)。
-    SW_TARGET_SVC=""
-    SW_TARGET_IMAGE=""
-    SW_TARGET_CNAME=""
-    if [[ -n "$SW_ES_HOST" ]]; then
-      SW_TARGET_SVC="$(awk -v h="$SW_ES_HOST" '
-        /^  [a-zA-Z0-9_-]+:/ {svc=$1; sub(/:$/, "", svc)}
-        svc && /^    container_name:/ {cn=$2; if (cn==h) {print svc; exit}}
-      ' "$COMPOSE_FILE")"
-      if [[ -n "$SW_TARGET_SVC" ]]; then
-        # ⚠️ 这里曾 `| sed 's/.*://'` 只留 tag, 于是镜像名被丢弃 ——
-        #   `elasticseach:8.18.0`(拼写错) 与 `es:8`(另一个镜像) 提取出的
-        #   都是"8.x", 同样通过白名单。**tag 合法 ≠ 镜像正确。**
-        #   正解: 保留完整引用, 只在解析失败时报错; 判定时同时看镜像名与 tag。
-        SW_TARGET_IMAGE="$(awk -v s="  $SW_TARGET_SVC:" '
-          $0==s {inblk=1; next}
-          inblk && /^  [a-zA-Z0-9_-]+:/ {inblk=0}
-          inblk && $1=="image:" {print $2; exit}
-        ' "$COMPOSE_FILE")"
-        SW_TARGET_TAG="${SW_TARGET_IMAGE##*:}"
-      fi
-    fi
-
-    ES_SVC_NAME="$(awk '
-      /^  [a-zA-Z0-9_-]+:/ {svc=$1; sub(/:$/, "", svc)}
-      svc == "elasticsearch" && /^    container_name:/ {print $2; exit}
-    ' "$COMPOSE_FILE")"
-
-    if [[ -z "$SW_ES_HOST" ]]; then
-      red "❌ 未解析出 SW_STORAGE_ES_CLUSTER_NODES, 无法确认 OAP 的 ES 目标。"
-      ES_OK=0
-    elif [[ -z "$SW_TARGET_SVC" ]]; then
-      red "❌ OAP 的 ES 目标 '$SW_ES_HOST' 在 compose 里**不存在对应服务**。"
-      red "   该主机名不是任何服务的 container_name。"
-      red "   ⇒ 这种配置无法启动, 且旧版检查会误判为'已分离'而报绿。"
-      ES_OK=0
-    elif [[ "$SW_ES_HOST" == "$ES_SVC_NAME" ]]; then
-      red "❌ OAP 与 search 指向同一个 ES($ES_IMAGE), 但 SkyWalking 仅支持 ES 7/8。"
-      red "   实测: OAP 启动抛 'Unsupported version: ElasticSearch 9.0',"
-      red "        且**与 OAP 镜像版本无关** (9.7.0 / 10.1.0 均复现)。"
-      red "   ⇒ 两者无法共用同一实例。已实测可行的解法(2026-10-03):"
-      red "        给 SkyWalking 单独一个 ES 8 实例, OAP 指向它 —— 日志出现"
-      red "        'ElasticSearch version is: ElasticSearch 8.18' 且"
-      red "        'listening on 11800', 无 Unsupported version。"
-      #
-      # 为什么这一项是**硬失败**而 UI 版本错开只是 yellow:
-      #   - ES 冲突: 已实测 100% 必崩, 且 6 个业务服务都
-      #     `condition: service_healthy` 依赖 OAP ⇒ OAP 崩则整个 full 环境起不来。
-      #     属于"必然失败", 不该只提醒。
-      #   - UI 版本错开: 只是**可能**有 GraphQL 字段变更, 未实测会坏,
-      #     属于"需要留意", 报 yellow 恰当。
-      # 门禁各检查项的严重级别应与"实测确定性"匹配, 而不是一律软失败。
-      ES_OK=0
-    elif [[ -z "$SW_TARGET_IMAGE" ]]; then
-      red "❌ OAP 的 ES 目标服务 '$SW_TARGET_SVC' 没有 image 字段, 无法确认版本。"
-      ES_OK=0
-    elif [[ "$SW_TARGET_IMAGE" =~ ^9\. ]]; then
-      red "❌ OAP 指向的独立实例用的是 ES $SW_TARGET_IMAGE —— SkyWalking 仍不支持 9.x。"
-      red "   目标服务 : $SW_TARGET_SVC ($SW_ES_HOST)"
-      red "   镜像     : $SW_TARGET_IMAGE"
-      red "   ⇒ '分离'了, 但两边都是 ES 9, 版本冲突依旧存在。"
-      ES_OK=0
-    elif ! [[ "$SW_TARGET_IMAGE" =~ ^elasticsearch:(7|8)(\.|$) ]]; then
-      # ⚠️ 这里曾只排除 ^9\. —— 那是**黑名单**, 不是白名单。
-      #   后果: `opensearch:2.11`(OpenSearch 源自 ES 7.10 但协议不同)、
-      #   `elasticsearch:latest`(tag 缺失, 未来可能是 9/10)、
-      #   以及任何拼写错误, 全部**静默放行**。
-      #   与"扫描到 0 个目标却判绿"同型: 不知道的东西被当成了对的东西。
-      #
-      # 正解: 白名单。官方文档(Backend storage / Elasticsearch+)明确写的是
-      #   "ElasticSearch 7 and 8", 故只接受 elasticsearch 镜像的 7.x / 8.x。
-      #   镜像名也必须在白名单里 —— 否则 `elasticseach:8.18.0` 这种
-      #   "tag 对、镜像名错"会被放行, 而它在部署时根本拉不到/不是 ES。
-      #   引用: https://skywalking.apache.org/docs/main/next/en/setup/backend/backend-storage/
-      red "❌ OAP 指向的独立实例用的是 '$SW_TARGET_IMAGE' —— 不在 SkyWalking 支持范围内。"
-      red "   目标服务 : $SW_TARGET_SVC ($SW_ES_HOST)"
-      red "   镜像     : $SW_TARGET_IMAGE"
-      red "   ⇒ 白名单要求 elasticsearch:7.x 或 elasticsearch:8.x。"
-      red "      OpenSearch 虽源自 ES 7.10.2, 但协议/插件不兼容, 不等于 ES 7;"
-      red "      无 tag 的 :latest 亦不可接受(未来可能解析到 9.x);"
-      red "      镜像名拼错则更简单 —— 它根本不是 ES。"
-      ES_OK=0
-    else
-      green "✅ ES 版本冲突已通过双实例分离:"
-      green "     search  → $ES_SVC_NAME ($ES_IMAGE)"
-      green "     OAP     → $SW_ES_HOST [服务 $SW_TARGET_SVC, 镜像 ES $SW_TARGET_IMAGE]"
-    fi
-  elif [[ -n "$ES_IMAGE" ]]; then
-    green "✅ compose 的 ES 版本为 $ES_IMAGE, 在 SkyWalking 支持范围内 (7/8)"
-    ES_OK=1
-  fi
+ES_OK=1
+if [[ -z "$SW_STORAGE_COMPOSE" || -z "$SW_STORAGE_SELECTOR" ]]; then
+  red "❌ 未解析出存储选择器: compose SW_STORAGE='$SW_STORAGE_COMPOSE', selector 默认值='$SW_STORAGE_SELECTOR'。"
+  red "   存储形态必须显式声明 —— 查不到不等于兼容, 静默放行曾让 OAP 必崩配置绿灯通过。"
+  ES_OK=0
+elif [[ "$SW_STORAGE_COMPOSE" != "postgresql" || "$SW_STORAGE_SELECTOR" != "postgresql" ]]; then
+  red "❌ 存储选择器不一致或不为 postgresql (compose='$SW_STORAGE_COMPOSE', selector='$SW_STORAGE_SELECTOR')。"
+  red "   SkyWalking 仅支持 ES 7/8, 本仓 ES 9.0.3 与 OAP 10.1.0 不兼容 (Unsupported version: ElasticSearch 9.0);"
+  red "   h2 亦不可用 (镜像无 storage-h2-plugin/StorageModuleProvider, ProviderNotFoundException 必崩)。"
+  red "   ⇒ 两处必须同为 postgresql (库由 postgres-init 预建, 见 compose 注释)。"
+  ES_OK=0
+else
+  green "✅ 存储选择器一致 (compose 与 selector 同为 postgresql)"
+fi
 
   # ---------- 5. UI 与 OAP 版本一致 ----------
   # 二者通过 GraphQL 交互, 跨小版本可能有字段变更。
