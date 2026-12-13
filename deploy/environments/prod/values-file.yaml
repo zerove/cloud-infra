@@ -1,5 +1,5 @@
 # prod 环境 file 服务配置
-# 继承自 values-common.yaml 和 values-secrets.yaml
+# 继承自 values-common.yaml 和 values-secrets.example.yaml
 
 service:
   port: 8083

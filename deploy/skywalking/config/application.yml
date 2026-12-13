@@ -198,8 +198,13 @@ core:
     # Notice: some of the configurations only available for kubernetes environments.
     enableHierarchy: ${SW_CORE_ENABLE_HIERARCHY:true}
 storage:
-  # [CLOUD-INFRA] 覆盖 1/2: 官方默认 h2, 但镜像无 storage-h2-plugin -> 必崩
-  selector: ${SW_STORAGE:elasticsearch}
+  # [CLOUD-INFRA] 覆盖 1/2: 官方默认 h2, 但镜像无 storage-h2-plugin -> 必崩。
+  #   改默认 postgresql: ES 9.0.3 与 SkyWalking 10.1.0 不兼容 (官方仅支持 ES 7/8,
+  #   2026-10-03 实测 Unsupported version: ElasticSearch 9.0), 而本仓库 ES 必须
+  #   为 9.x 对齐 Spring Boot 客户端, 故默认走已预建库的 PostgreSQL。
+  #   与 compose.yaml 的 SW_STORAGE=postgresql 保持一致, 由
+  #   deploy/tests/test_skywalking_storage_compat.py 守护。
+  selector: ${SW_STORAGE:postgresql}
   elasticsearch:
     namespace: ${SW_NAMESPACE:""}
     clusterNodes: ${SW_STORAGE_ES_CLUSTER_NODES:localhost:9200}
@@ -263,7 +268,9 @@ storage:
     asyncBatchPersistentPoolSize: ${SW_STORAGE_ASYNC_BATCH_PERSISTENT_POOL_SIZE:4}
   postgresql:
     properties:
-      jdbcUrl: ${SW_JDBC_URL:"jdbc:postgresql://localhost:5432/skywalking"}
+      # 默认主机名改 cloud-postgres 与 compose SW_JDBC_URL 一致: compose 已显式传入
+      #   该变量, 此默认仅在脱离 compose 单跑时生效, 对齐可避免两处漂移。
+      jdbcUrl: ${SW_JDBC_URL:"jdbc:postgresql://cloud-postgres:5432/skywalking"}
       dataSource.user: ${SW_DATA_SOURCE_USER:postgres}
       dataSource.password: ${SW_DATA_SOURCE_PASSWORD:?}
       dataSource.cachePrepStmts: ${SW_DATA_SOURCE_CACHE_PREP_STMTS:true}

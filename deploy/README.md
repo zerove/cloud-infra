@@ -47,9 +47,10 @@ podman-compose -f deploy/compose.yaml --profile full up -d   # 等价的显式�
 - SkyWalking（默认）：6 个业务镜像的 `Dockerfile` 均内置 `SW_AGENT_ENABLED=true`，
   compose 全业务服务注入 `SW_AGENT_OAP=cloud-skywalking-oap:11800`，E2E（`verify-e2e.sh`）
   在用；`skywalking-oap` 的健康检查与 6 处 `service_healthy` 依赖保证调度顺序。
-  已知未解项：OAP 存储当前仍指向与 search 共用的 ES 9.0.3（SkyWalking 官方支持 ES 7/8），
-  其到底走哪套存储以 `deploy/skywalking/config/application.yml` 的 selector 为准，
-  本次收敛不改存储形态、不改守护脚本。
+  OAP 存储已切换为 PostgreSQL（compose 的 `SW_STORAGE=postgresql` 与
+  `deploy/skywalking/config/application.yml` 的 selector 默认值一致，由
+  `deploy/tests/test_skywalking_storage_compat.py` 守护）；ES 9.0.3 仅供 search 使用
+  （SkyWalking 官方仅支持 ES 7/8，不能共用该 ES 实例）。
 - Jaeger（可选）：仅由 `otel-collector` 的 `otlp/jaeger` exporter 转发 OTLP
   （接收端 4317/4318）进入，业务侧无 Jaeger 直连依赖。因此将 `jaeger` 服务
   归入 `tracing-jaeger` profile：默认不启动，只消耗零常驻资源；
