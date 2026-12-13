@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.core.Ordered;
 import org.springframework.web.filter.OncePerRequestFilter;
 import com.cloudinfra.common.core.domain.model.LoginUser;
 import com.cloudinfra.common.core.crypto.InternalCallVerifier;
@@ -21,7 +22,7 @@ import com.cloudinfra.common.core.security.IPermissionProvider;
 import com.cloudinfra.common.util.JwtUtils;
 
 @Component
-public class HeaderAuthenticationFilter extends OncePerRequestFilter {
+public class HeaderAuthenticationFilter extends OncePerRequestFilter implements Ordered {
 
     @Autowired
     @org.springframework.context.annotation.Lazy
@@ -192,6 +193,17 @@ public class HeaderAuthenticationFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilterAsyncDispatch() {
         return false;
+    }
+
+    /**
+     * 显式排序: 必须晚于 TenantContextFilter(-110)。
+     * 两过滤器同属身份/租户信任链, 此前本类无显式 order 靠容器默认序,
+     * quick_audit 站 3 曾据此判绿 (2026-12-11 并行分析纠正: 无显式 order
+     * 应判存疑)。固定 -100 使链序可被守护脚本结构性验证, 不再依赖默认序假设。
+     */
+    @Override
+    public int getOrder() {
+        return -100;
     }
 
     /**

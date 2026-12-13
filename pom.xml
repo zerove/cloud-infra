@@ -63,6 +63,8 @@
         <!-- 测试分离控制：单测走 surefire，集成测试走 failsafe -->
         <skipUnitTests>false</skipUnitTests>
         <skipITs>true</skipITs>
+        <!-- 三静态门禁 (checkstyle/spotbugs/pmd) 跳过开关, 默认不跳; 仅本地快检时传 -DskipStaticGates=true, CI 不传 -->
+        <skipStaticGates>false</skipStaticGates>
 
         <!--
           JaCoCo prepare-agent 把 agent 参数写入 `argLine` 属性。
@@ -74,6 +76,32 @@
           而不是把字面 @{argLine} 传给 JVM 导致启动失败。
         -->
         <argLine></argLine>
+
+        <!--
+          JaCoCo 覆盖门禁属性（规则结构在下方 pluginManagement 唯一定义，
+          各模块只声明本表属性值，禁止再复制 <limit> 块）。
+          默认值取现有各模块最宽口径，保证未登记阈值的模块行为不变；
+          已登记模块在各自 pom 的 <properties> 中覆盖为原数值。
+          第一阶段 0.35 对齐只对实测达标模块在本模块属性中上调，
+          未达标模块保持原数值并在优化报告中列补测缺口，禁止改阈值凑绿。
+            jacoco.line.minimum          BUNDLE 行覆盖下限
+            jacoco.missed.maximum        BUNDLE 未覆盖行数上限
+            jacoco.keypackage.minimum    PACKAGE 关键包行覆盖下限
+            jacoco.keypackages           关键包 include（冒号分隔的
+                                         org.jacoco 模式，模块自填）
+          关键包写法（2026-12-13 经字节码实证定论）:
+          匹配前经 JavaNames 把 '/' 转 '.', 故用点号写; '*' 变 '.*'，
+          故 "...service.*" 只圈到子包、圈不到根包自身 (无尾段不匹配)。
+          故每包必须双段: 根包精确名 + 子包通配, 如
+          com.cloudinfra.notification.service:com.cloudinfra.notification.service.*
+          多包之间用冒号分隔 (插件以 ':' 拼'或'; 逗号会被当字面字符)。
+          各模块关键包阈值按实测地板值棘轮登记 (见各模块 pom 注释),
+          只能随补测上调, 禁止下调凑绿。
+        -->
+        <jacoco.line.minimum>0.15</jacoco.line.minimum>
+        <jacoco.missed.maximum>1000</jacoco.missed.maximum>
+        <jacoco.keypackage.minimum>0.80</jacoco.keypackage.minimum>
+        <jacoco.keypackages>none.matching.package.*</jacoco.keypackages>
     </properties>
     <modules>
         <module>cloud-infra-bom</module>
@@ -450,6 +478,47 @@
                     </execution>
                 </executions>
             </plugin>
+            <!-- 2026-12-11: 三静态门禁绑定默认生命周期 verify 阶段。
+                 此前仅 CI 显式调用 check 目标, 本地 mvn verify 是盲区 (并行分析梯队二第4项)。
+                 跳过开关: -DskipStaticGates=true (仅本地快检, CI 不传此参)。
+                 checkstyle 的 check 目标默认绑 validate, spotbugs 的 check 默认绑 verify,
+                 pmd 的 check 默认绑 verify; 此处统一显式绑 verify 以固化口径。 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-checkstyle-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>checkstyle-verify</id>
+                        <phase>verify</phase>
+                        <goals><goal>check</goal></goals>
+                        <configuration><skip>${skipStaticGates}</skip></configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>com.github.spotbugs</groupId>
+                <artifactId>spotbugs-maven-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>spotbugs-verify</id>
+                        <phase>verify</phase>
+                        <goals><goal>check</goal></goals>
+                        <configuration><skip>${skipStaticGates}</skip></configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-pmd-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>pmd-verify</id>
+                        <phase>verify</phase>
+                        <goals><goal>check</goal></goals>
+                        <configuration><skip>${skipStaticGates}</skip></configuration>
+                    </execution>
+                </executions>
+            </plugin>
         </plugins>
         <pluginManagement>
             <plugins>
@@ -515,8 +584,18 @@
                             而非手写猜测的目录名 —— 故此处用
                             '**/generated-sources/**' 覆盖所有代码生成器
                             (protobuf / mapstruct / openapi 等), 而非只写 protobuf 一家。
+                          2026-12-12 更正: 此前实际登记值是 `generated-sources/**`
+                            (缺少 `**/` 前缀), 而文件相对路径为
+                            `target/generated-sources/**`, 故排除从未生效;
+                            本地单模块验证时该模块生成目录尚空亦未暴露。
+                            2026-12-12 二次更正: 改为 `**/generated-sources/**`
+                            后以 system-module verify 实测仍失败 —— 插件的
+                            excludes 在该扫描路径下未生效, 故最终改在规则文件
+                            内以 Checker 级 SuppressionSingleFilter 按路径
+                            整体抑制生成代码 (见 checkstyle.xml), 双保险保留
+                            此处排除但不依赖它。
                         -->
-                        <excludes>generated-sources/**</excludes>
+                        <excludes>**/generated-sources/**</excludes>
                     </configuration>
                 </plugin>
                 <plugin>
@@ -538,15 +617,91 @@
                     <configuration>
                         <failOnViolation>true</failOnViolation>
                         <includeTests>false</includeTests>
+                        <!-- 2026-12-11: 单线程执行时规则遍历在 hashSet 构造文件上栈溢出 (ConstructorCall 规则),
+                             改多线程 (threads=0 自动) 并以 analysisCache + linkXRef 关痛点;
+                             栈内存经 MAVEN_OPTS 的 -Xss 应对 (CI/本机默认 1m 不足则需在运行环境调大)。 -->
+                        <threads>0</threads>
                         <rulesets>
                             <ruleset>${maven.multiModuleProjectDirectory}/pmd-ruleset.xml</ruleset>
                         </rulesets>
+                        <!--
+                          2026-12-12: 排除 **生成代码** (与上方 checkstyle 同口径)。
+                          起因: 本分支把 pmd check 目标绑到 verify 后, framework-grpc
+                          冒出 36 项违规 —— 经报告核实全部位于
+                          target/generated-sources/protobuf/** (protoc 产物:
+                          PreserveStackTrace / MissingOverride / AssignmentInOperand /
+                          SuspiciousOctalEscape), 该模块手写代码零违规。
+                          生成代码一行都改不了、也不该由人改, 规则不该为它让步,
+                          故与 checkstyle 一致用 excludeRoots 排除生成源码根,
+                          而不是给已冻结的 framework-grpc 登记整模块豁免。
+                        -->
+                        <excludeRoots>
+                            <excludeRoot>${project.build.directory}/generated-sources</excludeRoot>
+                        </excludeRoots>
                     </configuration>
                 </plugin>
                 <plugin>
                     <groupId>org.jacoco</groupId>
                     <artifactId>jacoco-maven-plugin</artifactId>
                     <version>0.8.16</version>
+                    <executions>
+                        <execution>
+                            <goals>
+                                <goal>prepare-agent</goal>
+                            </goals>
+                        </execution>
+                        <execution>
+                            <id>report</id>
+                            <phase>test</phase>
+                            <goals>
+                                <goal>report</goal>
+                            </goals>
+                        </execution>
+                        <execution>
+                            <id>coverage-check</id>
+                            <phase>test</phase>
+                            <goals>
+                                <goal>check</goal>
+                            </goals>
+                            <configuration>
+                                <rules>
+                                    <rule>
+                                        <element>BUNDLE</element>
+                                        <limits>
+                                            <limit>
+                                                <counter>LINE</counter>
+                                                <value>COVEREDRATIO</value>
+                                                <minimum>${jacoco.line.minimum}</minimum>
+                                            </limit>
+                                        </limits>
+                                    </rule>
+                                    <rule>
+                                        <element>BUNDLE</element>
+                                        <limits>
+                                            <limit>
+                                                <counter>LINE</counter>
+                                                <value>MISSEDCOUNT</value>
+                                                <maximum>${jacoco.missed.maximum}</maximum>
+                                            </limit>
+                                        </limits>
+                                    </rule>
+                                    <rule>
+                                        <element>PACKAGE</element>
+                                        <includes>
+                                            <include>${jacoco.keypackages}</include>
+                                        </includes>
+                                        <limits>
+                                            <limit>
+                                                <counter>LINE</counter>
+                                                <value>COVEREDRATIO</value>
+                                                <minimum>${jacoco.keypackage.minimum}</minimum>
+                                            </limit>
+                                        </limits>
+                                    </rule>
+                                </rules>
+                            </configuration>
+                        </execution>
+                    </executions>
                 </plugin>
             </plugins>
         </pluginManagement>

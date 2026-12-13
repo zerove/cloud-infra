@@ -376,7 +376,14 @@ services:
       - cloud-infra
     logging: *default-logging
 
+  # Jaeger 为可选追踪后端（2026-12-13 收敛）: 默认路径是 SkyWalking
+  # （6 个业务镜像 SW_AGENT_ENABLED=true、SW_AGENT_OAP 指向 skywalking-oap:11800，
+  #   E2E 在用），Jaeger 仅经 OTel Collector 的 otlp/jaeger exporter 接收
+  #   OTLP 4318/4317 流量，故降为 profile，一键启停见 deploy/README.md。
+  #   配置完整保留、未删除；不启 jaeger 时 otel-collector 的该 exporter
+  #   不可达、仅丢弃转发的 trace，不影响业务服务与 SkyWalking 链路。
   jaeger:
+    profiles: ["tracing-jaeger"]
     image: jaegertracing/all-in-one:latest
     restart: unless-stopped
     stop_grace_period: 30s
@@ -402,26 +409,20 @@ services:
   # 与 Jaeger 并存: Jaeger 用 OTel 协议, SkyWalking 用 agent gRPC 协议
   # 业务模块 JVM agent 通过 SW_AGENT_ENABLED=true 启用
   skywalking-oap:
-    # ⚠️ 版本选择受 ES 版本钳制, 且当前存在**未解冲突** (2026-10-03 实测)。
+    # ⚠️ 存储已切 PostgreSQL (2026-12-13 落实, 库自 2026-10-04 起已由
+    #   postgres-init 预建, 见 deploy/postgres-init/01-create-skywalking-db.sql)。
     #
-    #   已确认的事实:
-    #     OAP 10.1.0 + ES 9.0.3 → java.lang.UnsupportedOperationException:
+    #   为什么不能用 elasticsearch (2026-10-03 实测, 留作依据):
+    #     OAP 10.1.0 + ES 9.0.3 -> java.lang.UnsupportedOperationException:
     #                                Unsupported version: ElasticSearch 9.0
     #     官方文档(main 分支)明确写: "ElasticSearch 7 and 8"
-    #     即 **SkyWalking 全系不支持 ES 9**, 与 OAP 版本无关。
-    #
-    #   冲突面: 本仓库 ES 升到 9.0.3 是为了对齐 search 服务的
-    #   Spring Data ES 9.x 客户端(探针实测发 compatible-with=9, 对 ES 8 报 400),
-    #   而 SkyWalking 只吃 ES 7/8 —— **两者无法共用同一个 ES 实例**。
-    #
-    #   ⚠️ 不要仅凭本注释下调镜像 tag 试: 9.7.0 实测同样抛该异常
-    #   (先前有"9.7.0 报错、10.1.0 不报错"的中间结论, 后被用 10.1.0 官方配置
-    #   复测推翻 —— 差异来自配置文件版本, 不是 OAP 版本)。
-    #
-    #   解法需在以下三者中选一, 见 docs/decisions/ 下的 ES 版本决策记录:
-    #     a) SkyWalking 改用非 ES 存储 (BanyanDB / PostgreSQL)
-    #     b) search 与 SkyWalking 各用一个 ES 实例
-    #     c) search 降级到 ES 8 客户端
+    #     即 SkyWalking 全系不支持 ES 9, 与 OAP 版本无关。
+    #   本仓库 ES 9.0.3 是为对齐 search 的 Spring Data ES 9.x 客户端
+    #   (9.x 客户端发 compatible-with=9 头, 对 ES 8 报 400), 故两者
+    #   无法共用同一个 ES 实例 —— 三选一中取 a) 非 ES 存储 (PostgreSQL,
+    #   不再新增 ES 实例), b)/c) 不做。
+    #   selector 一致性: 此处 SW_STORAGE 与 application.yml storage.selector
+    #   默认值同为 postgresql, 由 deploy/tests/test_skywalking_storage_compat.py 守护。
     image: apache/skywalking-oap-server:10.1.0
     restart: unless-stopped
     stop_grace_period: 30s
@@ -443,37 +444,37 @@ services:
     #
     #   判据用 12800(HTTP query 端口)而不是 11800: OAP 镜像里 curl 不可靠,
     #   而 12800 走 HTTP, wget 即可探活。探活失败重试 30 次 × 5s = 150s,
-    #   覆盖 OAP 首次初始化(连 ES 建索引)的耗时。
+    #   覆盖 OAP 首次初始化(连 PostgreSQL 建表)的耗时。
+    #   端点用 /graphql 而非 /public/graph: 2026-12-13 本地隔离冒烟实测
+    #   /public/graph 返回 404 (OAP 10.1.0 无此路由)。但只改对路径不够:
+    #   同日实测 /graphql 对 GET 一律返回 405 (Method Not Allowed, 无 query
+    #   参数同样 405), GNU wget 对 4xx 以非零码退出 —— 旧写法
+    #   `wget -q -O /dev/null .../graphql` 因此恒失败, 远程 E2E 实测
+    #   health 恒 unhealthy。故探活必须发 POST 查询: 实测
+    #   POST {"query":"{__typename}"} 返回 200+GraphQL 响应体
+    #   ({"data":{"__typename":"Query"}}), 才是"服务在应答"的证据。
+    #   旧路径问题使 healthcheck 恒 unhealthy, 依赖 service_healthy 的
+    #   容器会被拖住或误判。
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:12800/public/graph || exit 1"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null --post-data='{\"query\":\"{__typename}\"}' --header='Content-Type: application/json' http://localhost:12800/graphql || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 30
       start_period: 20s
     environment:
       # SW 10.x 字段名: SW_CORE_GRPC_HOST (替换 9.6 的 SW_NODE_IP)
-      # ⚠️ SW_STORAGE 必须是 elasticsearch, **不能是 h2** (2026-10-03 实测)。
-      #   原值 h2 一直配在这里, 但镜像 apache/skywalking-oap-server:9.7.0 里
-      #   只有 h2-2.1.212.jar(驱动), **没有** storage-h2-plugin(provider),
-      #   于是启动直接失败:
-      #     ProviderNotFoundException: no provider found for module storage,
-      #     if you're sure it's not required module and want to remove it,
-      #     set the selector to -
-      #   崩溃循环, restarts 一路涨到 51。
-      #
-      #   为什么此前一直没暴露: OAP 容器从未被真正重建过 —— 本机上跑的是
-      #   几个月前的旧镜像。而 depends_on 用 service_started,
-      #   只等进程存在, 不等它健康, 于是依赖它的 6 个业务服务照样"启动成功"。
-      #   即 **一个从未成功运行的服务, 被当成了已就绪的依赖**。
-      #   这次给 OAP 补上 healthcheck 并把 6 处依赖改成 service_healthy,
-      #   才把它暴露出来 —— 门禁变严后立刻抓到既有缺陷, 这是预期行为。
-      - SW_STORAGE=elasticsearch
-      # ⚠️ 必须显式给 ES 地址。application.yml 的默认值是 localhost:9200,
-      #   那是**官方单机默认**, 在 compose 网络里会连到自己容器内的 9200 →
-      #   Connection refused: localhost/127.0.0.1:9200, OAP 起不来。
-      #   实测: 同一份配置, 传 SW_STORAGE_ES_CLUSTER_NODES 时正常 listening 11800,
-      #        不传则必崩 —— 所以不能靠"配置默认值刚好对"。
-      - SW_STORAGE_ES_CLUSTER_NODES=cloud-elasticsearch:9200
+      # SW_STORAGE=postgresql: ES 9 与 SkyWalking 10.1.0 不兼容 (见上方 image 处注释,
+      #   官方仅支持 ES 7/8)。原 h2 值亦不可用 (镜像无 storage-h2-plugin provider,
+      #   2026-10-03 实测 ProviderNotFoundException 崩溃循环), 故不用 h2/elasticsearch。
+      #   skywalking 库由 postgres-init/01-create-skywalking-db.sql 在数据目录
+      #   首次初始化时预建 (已有 pgdata 卷的环境不会补跑, 需手工建库)。
+      # 守护测试 [8] 靠删除该行构造"未解析出选择器"场景, 误删即触发断言。
+      - SW_STORAGE=postgresql
+      - SW_JDBC_URL=jdbc:postgresql://cloud-postgres:5432/skywalking
+      - SW_DATA_SOURCE_USER=${POSTGRES_USER:-postgres}
+      # 强占位 :? —— 与 postgres 服务自身 POSTGRES_PASSWORD 同源 (.env 经 up.sh
+      #   --env-file 传入), 缺失即在 compose 解析期报错, 不静默落到模板默认密码。
+      - SW_DATA_SOURCE_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD 必须在 .env 中设置}
       # 注: 曾试过用 SW_ADMIN_SERVER= / SW_STATUS= ... 禁用 9.7.0 没有的
       # 6 个模块(admin-server/status/inspect/ui-management/dsl-debugging/
       # receiver-runtime-rule), **实测无效** —— 空值会让 ${VAR:default} 回落
@@ -487,7 +488,7 @@ services:
       - TZ=Asia/Shanghai
       - JAVA_OPTS=-Xms512m -Xmx1024m -XX:MaxMetaspaceSize=256m
     depends_on:
-      elasticsearch:
+      postgres:
         condition: service_healthy
     networks:
       - cloud-infra
@@ -533,7 +534,9 @@ services:
       NO_PROXY: "*"
       SENTINEL_DASHBOARD_SERVER: ":8858"
       SENTINEL_DASHBOARD_AUTH_USERNAME: sentinel
-      SENTINEL_DASHBOARD_AUTH_PASSWORD: sentinel
+      # 强占位 :? —— 缺失即在 compose 解析期报错; 空占位指纹(minio/grafana
+      # 同组)由 up.sh 在留空时保持不展开本变量, 见 .env.example 注释。
+      SENTINEL_DASHBOARD_AUTH_PASSWORD: ${SENTINEL_DASHBOARD_PASSWORD:?SENTINEL_DASHBOARD_PASSWORD 必须在 .env 中设置}
     networks:
       - cloud-infra
     logging: *default-logging
@@ -573,6 +576,24 @@ services:
       # SkyWalking agent (M7-01: 默认开启)
       SW_AGENT_ENABLED: "true"
       SW_AGENT_OAP: cloud-skywalking-oap:11800
+      # 凭据透传（2026-12-13 E2E run 49043390540 根因）: deploy/config/*.yaml 与
+      # 各模块 application.yml 用 ${VAR:?} 占位, Spring 在容器内解析;
+      # 而 podman-compose --env-file 只做 compose 插值、不注入容器环境,
+      # 不透传则占位符解析失败、应用起不来、健康检查永不通过。
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:?}
+      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:?}
+      RABBITMQ_USER: ${RABBITMQ_USER:?}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?}
+      # ⚠️ 本组只透传 ${VAR:?} 强占位必需的凭据变量（上列）。
+      #    地址变量（SPRING_DATASOURCE_HOST/PORT、SPRING_DATA_REDIS_HOST/PORT、
+      #    MINIO_ENDPOINT、NACOS 地址）有意不在此透传：.env/.env.example 里的
+      #    localhost 值是给宿主机直连的，注入容器会覆盖 deploy/config 里的
+      #    cloud-* 容器名默认值并连到容器自身（run 49048609878 实证：
+      #    localhost:5432/6379 均 Connection refused）。
+      #    容器内地址一律由 deploy/config 的 cloud-* 默认值提供；确需覆盖时
+      #    改 deploy/config，不要经 .env 注入。
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:9301/management/health/readiness || exit 1"]
       interval: 5s
@@ -636,6 +657,24 @@ services:
       # SkyWalking agent (M7-01: 默认开启)
       SW_AGENT_ENABLED: "true"
       SW_AGENT_OAP: cloud-skywalking-oap:11800
+      # 凭据透传（2026-12-13 E2E run 49043390540 根因）: deploy/config/*.yaml 与
+      # 各模块 application.yml 用 ${VAR:?} 占位, Spring 在容器内解析;
+      # 而 podman-compose --env-file 只做 compose 插值、不注入容器环境,
+      # 不透传则占位符解析失败、应用起不来、健康检查永不通过。
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:?}
+      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:?}
+      RABBITMQ_USER: ${RABBITMQ_USER:?}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?}
+      # ⚠️ 本组只透传 ${VAR:?} 强占位必需的凭据变量（上列）。
+      #    地址变量（SPRING_DATASOURCE_HOST/PORT、SPRING_DATA_REDIS_HOST/PORT、
+      #    MINIO_ENDPOINT、NACOS 地址）有意不在此透传：.env/.env.example 里的
+      #    localhost 值是给宿主机直连的，注入容器会覆盖 deploy/config 里的
+      #    cloud-* 容器名默认值并连到容器自身（run 49048609878 实证：
+      #    localhost:5432/6379 均 Connection refused）。
+      #    容器内地址一律由 deploy/config 的 cloud-* 默认值提供；确需覆盖时
+      #    改 deploy/config，不要经 .env 注入。
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:9301/management/health/readiness || exit 1"]
       interval: 5s
@@ -701,6 +740,24 @@ services:
       # SkyWalking agent (M7-01: 默认开启)
       SW_AGENT_ENABLED: "true"
       SW_AGENT_OAP: cloud-skywalking-oap:11800
+      # 凭据透传（2026-12-13 E2E run 49043390540 根因）: deploy/config/*.yaml 与
+      # 各模块 application.yml 用 ${VAR:?} 占位, Spring 在容器内解析;
+      # 而 podman-compose --env-file 只做 compose 插值、不注入容器环境,
+      # 不透传则占位符解析失败、应用起不来、健康检查永不通过。
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:?}
+      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:?}
+      RABBITMQ_USER: ${RABBITMQ_USER:?}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?}
+      # ⚠️ 本组只透传 ${VAR:?} 强占位必需的凭据变量（上列）。
+      #    地址变量（SPRING_DATASOURCE_HOST/PORT、SPRING_DATA_REDIS_HOST/PORT、
+      #    MINIO_ENDPOINT、NACOS 地址）有意不在此透传：.env/.env.example 里的
+      #    localhost 值是给宿主机直连的，注入容器会覆盖 deploy/config 里的
+      #    cloud-* 容器名默认值并连到容器自身（run 49048609878 实证：
+      #    localhost:5432/6379 均 Connection refused）。
+      #    容器内地址一律由 deploy/config 的 cloud-* 默认值提供；确需覆盖时
+      #    改 deploy/config，不要经 .env 注入。
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:9301/management/health/readiness || exit 1"]
       # 宽松探针: 应用启动需数分钟, 就绪前频繁探测会触发并发类加载(与 Nacos 注册抢 fat jar 锁)导致死锁
@@ -763,6 +820,24 @@ services:
       # SkyWalking agent (M7-01: 默认开启)
       SW_AGENT_ENABLED: "true"
       SW_AGENT_OAP: cloud-skywalking-oap:11800
+      # 凭据透传（2026-12-13 E2E run 49043390540 根因）: deploy/config/*.yaml 与
+      # 各模块 application.yml 用 ${VAR:?} 占位, Spring 在容器内解析;
+      # 而 podman-compose --env-file 只做 compose 插值、不注入容器环境,
+      # 不透传则占位符解析失败、应用起不来、健康检查永不通过。
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:?}
+      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:?}
+      RABBITMQ_USER: ${RABBITMQ_USER:?}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?}
+      # ⚠️ 本组只透传 ${VAR:?} 强占位必需的凭据变量（上列）。
+      #    地址变量（SPRING_DATASOURCE_HOST/PORT、SPRING_DATA_REDIS_HOST/PORT、
+      #    MINIO_ENDPOINT、NACOS 地址）有意不在此透传：.env/.env.example 里的
+      #    localhost 值是给宿主机直连的，注入容器会覆盖 deploy/config 里的
+      #    cloud-* 容器名默认值并连到容器自身（run 49048609878 实证：
+      #    localhost:5432/6379 均 Connection refused）。
+      #    容器内地址一律由 deploy/config 的 cloud-* 默认值提供；确需覆盖时
+      #    改 deploy/config，不要经 .env 注入。
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:9301/management/health/readiness || exit 1"]
       interval: 5s
@@ -832,6 +907,24 @@ services:
       # SkyWalking agent (M7-01: 默认开启)
       SW_AGENT_ENABLED: "true"
       SW_AGENT_OAP: cloud-skywalking-oap:11800
+      # 凭据透传（2026-12-13 E2E run 49043390540 根因）: deploy/config/*.yaml 与
+      # 各模块 application.yml 用 ${VAR:?} 占位, Spring 在容器内解析;
+      # 而 podman-compose --env-file 只做 compose 插值、不注入容器环境,
+      # 不透传则占位符解析失败、应用起不来、健康检查永不通过。
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:?}
+      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:?}
+      RABBITMQ_USER: ${RABBITMQ_USER:?}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?}
+      # ⚠️ 本组只透传 ${VAR:?} 强占位必需的凭据变量（上列）。
+      #    地址变量（SPRING_DATASOURCE_HOST/PORT、SPRING_DATA_REDIS_HOST/PORT、
+      #    MINIO_ENDPOINT、NACOS 地址）有意不在此透传：.env/.env.example 里的
+      #    localhost 值是给宿主机直连的，注入容器会覆盖 deploy/config 里的
+      #    cloud-* 容器名默认值并连到容器自身（run 49048609878 实证：
+      #    localhost:5432/6379 均 Connection refused）。
+      #    容器内地址一律由 deploy/config 的 cloud-* 默认值提供；确需覆盖时
+      #    改 deploy/config，不要经 .env 注入。
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:9301/management/health/readiness || exit 1"]
       interval: 5s
@@ -899,6 +992,24 @@ services:
       # SkyWalking agent (M7-01: 默认开启)
       SW_AGENT_ENABLED: "true"
       SW_AGENT_OAP: cloud-skywalking-oap:11800
+      # 凭据透传（2026-12-13 E2E run 49043390540 根因）: deploy/config/*.yaml 与
+      # 各模块 application.yml 用 ${VAR:?} 占位, Spring 在容器内解析;
+      # 而 podman-compose --env-file 只做 compose 插值、不注入容器环境,
+      # 不透传则占位符解析失败、应用起不来、健康检查永不通过。
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME:?}
+      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD:?}
+      RABBITMQ_USER: ${RABBITMQ_USER:?}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?}
+      # ⚠️ 本组只透传 ${VAR:?} 强占位必需的凭据变量（上列）。
+      #    地址变量（SPRING_DATASOURCE_HOST/PORT、SPRING_DATA_REDIS_HOST/PORT、
+      #    MINIO_ENDPOINT、NACOS 地址）有意不在此透传：.env/.env.example 里的
+      #    localhost 值是给宿主机直连的，注入容器会覆盖 deploy/config 里的
+      #    cloud-* 容器名默认值并连到容器自身（run 49048609878 实证：
+      #    localhost:5432/6379 均 Connection refused）。
+      #    容器内地址一律由 deploy/config 的 cloud-* 默认值提供；确需覆盖时
+      #    改 deploy/config，不要经 .env 注入。
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:9301/management/health/readiness || exit 1"]
       interval: 5s

@@ -26,6 +26,20 @@
         <property name="checks" value="FileTabCharacter"/>
     </module>
 
+    <!--
+      整体排除生成代码 (2026-12-12):
+      根 pom 中 checkstyle 插件的 excludes 实测未生效 (两种模式均不命中),
+      故把路径抑制放在规则层: 凡路径含 /generated-sources/ 的文件整文件跳过,
+      覆盖 protoc/mapstruct/openapi 等一切生成器产物。判据取自真实报告路径
+      (target/generated-sources/**), 手写 src 代码路径不含该片段, 不受影响。
+      「防假绿」边界: 该抑制不带行号/检查名限定, 它只隔离生成代码;
+      若有人把手写代码放进 generated-sources 目录, 它将脱离门禁 ——
+      该目录为构建输出目录, 不应放入手写源码。
+    -->
+    <module name="SuppressionSingleFilter">
+        <property name="files" value=".*[/\\]generated-sources[/\\].*"/>
+    </module>
+
     <!-- 行长度上限（宽松，为现有长行保留空间） -->
     <module name="LineLength">
         <property name="max" value="200"/>

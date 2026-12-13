@@ -34,6 +34,13 @@ class JwtUtilsWeakSecretTest {
             "sNU5JnRxwBiHxl7k5j1ZWKxhpeOKNCV4Y5wBdTeGbQMakSouGdvjDKmGWtpNXqpu";
     private static final String LEGACY_WEAK_SECRET =
             "CloudInfraSecretKey123456789012345678901234567890";
+    /**
+     * 历史 .env.example 的公开占位值 (2026-12-13 审计确认): 49 字符、绕过长度
+     * 校验, 既有两指纹都不覆盖它 —— 绕过 up.sh 直接抄模板即可伪造管理员令牌。
+     * 本用例把它锁进黑名单: 若有人删掉对应指纹, 此项变红。
+     */
+    private static final String TEMPLATE_PLACEHOLDER_SECRET =
+            "your_very_secure_jwt_secret_key_at_least_32_chars";
 
     private JwtUtils jwtUtilsWith(String secret) {
         JwtUtils utils = new JwtUtils();
@@ -51,6 +58,13 @@ class JwtUtilsWeakSecretTest {
     @Test
     void legacyWeakSecretIsRejected() {
         assertThatThrownBy(() -> jwtUtilsWith(LEGACY_WEAK_SECRET).init())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("公开弱默认值");
+    }
+
+    @Test
+    void templatePlaceholderSecretIsRejected() {
+        assertThatThrownBy(() -> jwtUtilsWith(TEMPLATE_PLACEHOLDER_SECRET).init())
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("公开弱默认值");
     }
@@ -74,5 +88,32 @@ class JwtUtilsWeakSecretTest {
     void strongIndependentSecretIsAccepted() {
         String strong = "k3Jd9xQm2Zp7Vn4Ls8Rt1Bw6Yc0Hf5Gu3Ei7Oj2Dl9Xn4Mk";
         assertThatCode(() -> jwtUtilsWith(strong).init()).doesNotThrowAnyException();
+    }
+
+    /**
+     * 跨密钥拒绝 (2026-12-13 补): 旧密钥签发的令牌在轮换后必须被拒 —— 这是
+     * "轮换即失效"的唯一可执行证据。此前仅靠 validateToken 隐式覆盖,
+     * 无一用例断言"另一把合法密钥签的令牌不被本题钥接受"。
+     * 正向对照同密钥可解析, 排除"解析本身坏了"的误判。
+     */
+    @Test
+    void tokenSignedWithOtherSecretIsRejected() {
+        String current = "k3Jd9xQm2Zp7Vn4Ls8Rt1Bw6Yc0Hf5Gu3Ei7Oj2Dl9Xn4Mk";
+        String previous = "p8Wq1zXc4Vb7Nm2As9Df3Gh6Jk0Lu5Io8Uy1Tr4Ew7Qa";
+        JwtUtils currentUtils = jwtUtilsWith(current);
+        currentUtils.init();
+        JwtUtils previousUtils = jwtUtilsWith(previous);
+        // expireTime 由 @Value 注入, 手工 new 时为 0: 令牌签出即过期,
+        // 正向对照会假绿为"同密钥也拒"。显式注入 1 小时有效期。
+        ReflectionTestUtils.setField(previousUtils, "expireTime", 3600_000L);
+        previousUtils.init();
+
+        String token = previousUtils.createToken(java.util.Map.of("userId", 7L), "alice");
+        // 正向对照: 轮换前密钥能解析自己签的令牌
+        org.assertj.core.api.Assertions.assertThat(previousUtils.validateToken(token)).isTrue();
+        // 轮换后: 当前密钥拒收旧令牌 (parseToken 抛签名异常, validateToken 返回 false)
+        org.assertj.core.api.Assertions.assertThat(currentUtils.validateToken(token)).isFalse();
+        assertThatThrownBy(() -> currentUtils.parseToken(token))
+                .isInstanceOf(com.auth0.jwt.exceptions.SignatureVerificationException.class);
     }
 }

@@ -30,6 +30,17 @@
 
 ## 判据
 
+执行块结构(2026-12-13 上移后): 唯一定义在根 pom 的 pluginManagement
+(prepare-agent/report/check 三个 execution, 绑 test); 各模块只以裸插件声明
+继承, 本地不再复制 execution。守护须双向核:
+
+1a. 父级(pluginManagement): jacoco 插件必须同时含 prepare-agent、report、
+    check 三个 execution 且 report/check 的 phase 精确等于 test
+    (缺 phase 默认绑 verify; 早于 test 会读空数据; 晚于 test 则 mvn test 走不到)。
+1b. 子模块(build/plugins): 凡经裸声明引入 jacoco 的模块, 其 executions 必须为空
+    (本地阶段/目标漂移会被父级继承合并放大); 且全仓至少扫到 7 个带 jacoco
+    裸声明的模块 pom, 否则判扫描器失效。
+
 1. 全仓 pom.xml(跳过 target/)中, 凡 jacoco goal 为 `report`/`check` 的 execution,
    `phase` 必须精确等于 `test`(缺 phase 默认绑 verify; 早于 test 会读到空数据;
    晚于 test 则 mvn test 走不到)。
@@ -43,8 +54,9 @@
    否则未声明 jacoco 的模块会拿到字面量 `@{argLine}` 传给 JVM 而启动失败。
 5. 扫描器 sanity: 全仓扫不到任何 report/check execution 一律判红(判据失效 != 通过)。
 
-只解析 `build/plugins` 与各 `profile` 下的 `build/plugins`; `pluginManagement` 只是版本管理,
-其中的 execution 不会被执行, 故跳过。
+只解析 `build/plugins` 与各 `profile` 下的 `build/plugins`(子模块侧), 父级侧解析
+根 pom 的 `pluginManagement/plugins` 里的 jacoco execution(现行唯一定义处)。
+其余非根 pom 的 pluginManagement 仍跳过(模块本地 PM 不会被继承执行, 含之会误判)。
 
 负向对照: --negative-control 在副本 pom 上制造 4 类漂移
 (错误阶段 / 缺 phase / 缺 prepare-agent / surefire argLine 缺 `@{argLine}`),
@@ -72,7 +84,9 @@ def _localname(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
-def _children(elem: ET.Element, name: str) -> list[ET.Element]:
+def _children(elem: ET.Element | None, name: str) -> list[ET.Element]:
+    if elem is None:
+        return []
     return [c for c in elem if _localname(c.tag) == name]
 
 
@@ -104,7 +118,11 @@ def _plugin_parents(root: ET.Element) -> list[ET.Element]:
 
 
 def jacoco_executions(pom_path: Path) -> list[dict]:
-    """返回该 pom 里 jacoco 的 execution 列表: {id, phase, goals}。"""
+    """返回该 pom 里 jacoco 的 execution 列表: {id, phase, goals}。
+
+    子模块侧只看 build/plugins(裸声明时无 executions 子块, 返回空列表);
+    父级侧走 jacoco_parent_executions()。
+    """
     root = ET.parse(pom_path).getroot()
     found: list[dict] = []
     for plugins in _plugin_parents(root):
@@ -124,6 +142,40 @@ def jacoco_executions(pom_path: Path) -> list[dict]:
                     "goals": goals,
                 })
     return found
+
+
+def jacoco_parent_executions(pom_path: Path) -> list[dict]:
+    """返回根 pom pluginManagement 里 jacoco 的 execution 列表(现行唯一定义处)。"""
+    root = ET.parse(pom_path).getroot()
+    found: list[dict] = []
+    plugins = _child(_child(_child(root, "build"), "pluginManagement"), "plugins")
+    for plugin in _children(plugins, "plugin"):
+        artifact = _child(plugin, "artifactId")
+        if artifact is None or (artifact.text or "").strip() != "jacoco-maven-plugin":
+            continue
+        for execution in _children(_child(plugin, "executions"), "execution"):
+            goals = [(g.text or "").strip()
+                     for g in _children(_child(execution, "goals"), "goal")]
+            id_el = _child(execution, "id")
+            phase_el = _child(execution, "phase")
+            found.append({
+                "id": (id_el.text or "").strip() if id_el is not None else None,
+                "phase": (phase_el.text or "").strip()
+                if phase_el is not None and phase_el.text else None,
+                "goals": goals,
+            })
+    return found
+
+
+def jacoco_declared_poms(pom_path: Path) -> bool:
+    """该 pom 的 build/plugins 是否声明了 jacoco 插件(父级继承的门禁入口)。"""
+    root = ET.parse(pom_path).getroot()
+    for plugins in _plugin_parents(root):
+        for plugin in _children(plugins, "plugin"):
+            artifact = _child(plugin, "artifactId")
+            if artifact is not None and (artifact.text or "").strip() == "jacoco-maven-plugin":
+                return True
+    return False
 
 
 def surefire_argline(pom_path: Path) -> str | None:
@@ -158,6 +210,7 @@ def audit(root: Path) -> tuple[list[str], int, int]:
     arglines: list[tuple[Path, str]] = []
     argline_prop = False
     poms = sorted(p for p in root.rglob("pom.xml") if "target" not in p.parts)
+    declared = 0
     for pom in poms:
         try:
             executions = jacoco_executions(pom)
@@ -169,32 +222,46 @@ def audit(root: Path) -> tuple[list[str], int, int]:
             arglines.append((pom.relative_to(root), argline))
         if argline_property_defined(pom):
             argline_prop = True
-        if not executions:
-            continue
-        goals_all = {g for e in executions for g in e["goals"]}
-        gated = [e for e in executions if set(GATED_GOALS) & set(e["goals"])]
-        if not gated:
-            continue
-        gated_any = True
-        gated_poms += 1
-        for execution in gated:
-            for goal in sorted(set(GATED_GOALS) & set(execution["goals"])):
-                gated_total += 1
-                label = f"{pom.relative_to(root)}: goal={goal}"
-                if execution["id"]:
-                    label += f"(id={execution['id']})"
-                if execution["phase"] is None:
-                    problems.append(
-                        f"{label} 未声明 phase(report/check 插件默认绑 verify, "
-                        f"mvn test 不会执行) —— 应为 'test'")
-                elif execution["phase"] != EXPECTED_PHASE:
-                    problems.append(
-                        f"{label} phase={execution['phase']!r} 应为 'test'"
-                        f"(早于 test 会在 surefire 之前读到空数据; 晚于 test 则 mvn test 走不到)")
-        if "prepare-agent" not in goals_all:
+        if jacoco_declared_poms(pom):
+            declared += 1
+        # 判据 1b: 子模块侧禁止本地 jacoco executions(唯一定义在父级 pluginManagement)
+        if executions:
             problems.append(
-                f"{pom.relative_to(root)}: 有 report/check 但缺 prepare-agent execution"
-                f"(无 jacoco.exec 时报告静默跳过, 门禁不生效)")
+                f"{pom.relative_to(root)}: 子模块本地 jacoco executions 应为空"
+                f"(唯一定义在根 pom pluginManagement, 本地漂移会放大) ids={[e['id'] for e in executions]}")
+
+    # 判据 1a: 父级 pluginManagement 的 jacoco 三 execution
+    try:
+        parent_execs = jacoco_parent_executions(root / "pom.xml")
+    except ET.ParseError as exc:
+        problems.append(f"根 pom 解析失败: {exc}")
+        parent_execs = []
+    goals_all = {g for e in parent_execs for g in e["goals"]}
+    gated = [e for e in parent_execs if set(GATED_GOALS) & set(e["goals"])]
+    for execution in gated:
+        for goal in sorted(set(GATED_GOALS) & set(execution["goals"])):
+            gated_total += 1
+            label = f"pom.xml(pluginManagement): goal={goal}"
+            if execution["id"]:
+                label += f"(id={execution['id']})"
+            if execution["phase"] is None:
+                problems.append(
+                    f"{label} 未声明 phase(report/check 插件默认绑 verify, "
+                    f"mvn test 不会执行) —— 应为 'test'")
+            elif execution["phase"] != EXPECTED_PHASE:
+                problems.append(
+                    f"{label} phase={execution['phase']!r} 应为 'test'"
+                    f"(早于 test 会在 surefire 之前读到空数据; 晚于 test 则 mvn test 走不到)")
+    if "prepare-agent" not in goals_all:
+        problems.append(
+            "pom.xml(pluginManagement): 缺 prepare-agent execution"
+            "(无 jacoco.exec 时报告静默跳过, 门禁不生效)")
+    gated_poms = declared
+    gated_any = bool(gated) and declared > 0
+    if declared < 7:
+        problems.append(
+            f"全仓仅 {declared} 个 pom 声明 jacoco 裸插件(期望 >=7)"
+            " —— 扫描器失效或门禁被整体移除, 不是通过")
 
     if not gated_any:
         problems.append(
@@ -240,13 +307,15 @@ def main() -> int:
             clone = Path(tmp) / "repo"
             _clone_poms(root, clone)
             mutations = [
-                ("cloud-infra-gateway/pom.xml",
-                 "<phase>test</phase>", "<phase>verify</phase>",
+                ("pom.xml",
+                 "<id>report</id>\n                            <phase>test</phase>",
+                 "<id>report</id>\n                            <phase>verify</phase>",
                  "应为 'test'"),
-                ("cloud-infra-auth/pom.xml",
-                 "<phase>test</phase>", "",
+                ("pom.xml",
+                 "<id>coverage-check</id>\n                            <phase>test</phase>",
+                 "<id>coverage-check</id>",
                  "未声明 phase"),
-                ("cloud-infra-modules/file-service/pom.xml",
+                ("pom.xml",
                  "<goal>prepare-agent</goal>", "",
                  "缺 prepare-agent"),
                 # 漂移二(本次实查到的假门禁): 阶段对了, 但 surefire argLine 覆盖 jacoco 属性
@@ -261,13 +330,11 @@ def main() -> int:
                 path.write_text(text.replace(old, new), encoding="utf-8")
 
             # 自校验: 变异确实改变了 XML 事实(而非字符串巧合)
-            gw = jacoco_executions(clone / "cloud-infra-gateway/pom.xml")
-            assert any(e["phase"] == "verify" for e in gw), "变异未生效: gateway phase 非 verify"
-            au = jacoco_executions(clone / "cloud-infra-auth/pom.xml")
-            assert any(e["phase"] is None for e in au), "变异未生效: auth 仍带 phase"
-            fs = jacoco_executions(clone / "cloud-infra-modules/file-service/pom.xml")
-            assert "prepare-agent" not in {g for e in fs for g in e["goals"]}, \
-                "变异未生效: file-service 仍含 prepare-agent"
+            pe = jacoco_parent_executions(clone / "pom.xml")
+            assert any(e["phase"] == "verify" for e in pe), "变异未生效: 父级 phase 非 verify"
+            assert any(e["phase"] is None for e in pe), "变异未生效: 父级仍带 phase"
+            assert "prepare-agent" not in {g for e in pe for g in e["goals"]}, \
+                "变异未生效: 父级仍含 prepare-agent"
             root_argline = surefire_argline(clone / "pom.xml") or ""
             assert LATE_TOKEN not in root_argline, \
                 f"变异未生效: 根 pom surefire argLine 仍含 {LATE_TOKEN}"

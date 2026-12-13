@@ -10,7 +10,7 @@ import org.springframework.context.annotation.Bean;
 
 /**
  * 平台 Starter 自动装配
- * 聚合多租户、错误码、Outbox 等平台能力
+ * 聚合多租户、错误码、幂等（REJECT）等平台能力；Outbox 框架已删除，通知派发语义由 notification-service 自身实现
  */
 @AutoConfiguration
 @EnableConfigurationProperties(PlatformStarterProperties.class)

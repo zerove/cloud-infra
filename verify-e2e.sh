@@ -677,29 +677,26 @@ echo "[前置] 检查 OTel pipeline 引用完整性 ..."
 check_otel_pipeline_refs || exit 1
 echo
 
-# ── 前置门禁: SkyWalking OAP 配置对齐（静态）───────────────────────────
+# ── 前置门禁: SkyWalking OAP 配置对齐（静态，阻断）────────────────────
 # 判定门禁脚本必须被真实调用并接线（第四类假门禁）。本检查为静态比对，
-# 不碰容器/网络。当前 origin/master 上 SW OAP 与 search 共用 ES 9.x，
-# 与脚本的严格对齐要求存在已知偏差；为避免阻断本分支 E2E，此处仅告警
-# 不阻断，但保留可见输出与真实调用点（后续分离 ES 实例后应恢复阻断）。
+# 不碰容器/网络。2026-12-13 OAP 存储已切 PostgreSQL（compose 与 selector
+# 双处一致，test_skywalking_storage_compat 守护），脚本现判存储选择器
+# 一致性 + 镜像/模块对齐，真实仓库可达 exit 0 —— 按 issue 37 收敛先决
+# 条件升为阻断：rc=1 错配与 rc=2 用法/环境错误均不再降级放行。
 check_sw_oap_config() {
   local out rc
   out=$(bash "$SCRIPT_DIR/deploy/tests/check_sw_oap_config.sh" 2>&1); rc=$?
   printf '%s\n' "$out" | sed 's/^/  /'
-  if [ "$rc" -eq 1 ]; then
-    echo "  WARN SkyWalking OAP 配置与当前部署态不完全对齐（已知：与 search 共用 ES 9.x）；本次不阻断，待独立 ES/配置收敛后恢复阻断" >&2
-    return 0
-  fi
-  if [ "$rc" -eq 2 ]; then
-    echo "  WARN check_sw_oap_config.sh 返回用法/环境错误(rc=2)，本次未判定" >&2
-    return 0
+  if [ "$rc" -ne 0 ]; then
+    fail "SkyWalking OAP 配置检查未通过 (rc=$rc)，见上方脚本输出"
+    return 1
   fi
   ok "SkyWalking OAP 配置与镜像 tag 对齐"
   return 0
 }
 
-echo "[前置] 检查 SkyWalking OAP 配置对齐 (静态, 当前非阻断) ..."
-check_sw_oap_config || true
+echo "[前置] 检查 SkyWalking OAP 配置对齐 (静态, 阻断) ..."
+check_sw_oap_config || exit 1
 echo
 
 # ── 前置门禁: AGENTS.md 课次表格结构（静态, advisory）──────────────────
@@ -1033,7 +1030,28 @@ echo
 # 同样是门禁假通过。
 echo "[3/7] 启动基础设施 + 微服务 (deploy/up.sh --full) ..."
 UP_LOG="$SCRIPT_DIR/.e2e-up.log"
-if ./deploy/up.sh --full > "$UP_LOG" 2>&1; then
+# ⚠️ 输出必须同时落盘并实时回显（2026-12-13, run 49038005369 实证）:
+#   原写法只重定向到 $UP_LOG, up.sh 内的 curl 无超时上限时整段输出被吞,
+#   step 3 无任何输出长达 32 分钟直至 job 被超时取消 —— 且卡点不可见。
+#   tee 双写后 step 日志能看到 up.sh 走到哪一步, 同时 runner 上仍保留完整
+#   副本供 [5/7] 诊断逻辑读取。|| true 兼容旧版 bash 不支持 pipefail 的环境。
+if ./deploy/up.sh --full 2>&1 | tee "$UP_LOG" || true; then
+  # ⚠️ tee 的管道退出码是 tee 本身的, 不反映左侧命令。必须用 PIPESTATUS
+  #   判 up.sh 真实退出码, 否则 up.sh 失败会被误判成功（与此前
+  #   `| tail -3` 后无条件 PASS 是同一类假门禁, 见上方 2026-10-02 记录）。
+  UP_RC=${PIPESTATUS[0]}
+  if [ "$UP_RC" -ne 0 ]; then
+    fail "deploy/up.sh --full 退出码 $UP_RC (管道左侧真实状态, tee 会吞掉真实退出码)"
+    # 完整日志始终留档一份（与下方 else 失败分支同口径）: 供产物上传步读取,
+    # 否则失败现场只在 job 日志末尾几行, 且管道本身已把输出回显过一遍。
+    cp "$UP_LOG" "$SCRIPT_DIR/.e2e-up-final.log" 2>/dev/null || true
+    if [ -s "$UP_LOG" ]; then
+      tail -120 "$UP_LOG" >&2 || true
+    fi
+    dump_container_diagnostics 2>/dev/null || true
+    # 与下方失败分支同口径: 打印诊断后直接 exit 1, 不能带着未起容器继续跑后续步骤。
+    exit 1
+  fi
   ok "compose 启动 + Nacos 配置同步完成"
   # ⚠️ 成功路径同样要留档（2026-10-03）。up.sh 返回 0 **不等于**微服务起来了:
   # CI run 37064502008 里 up.sh 报 PASS, 而 6 个微服务容器全部 absent
@@ -1345,6 +1363,22 @@ for svc in "${MICROSERVICES[@]}"; do
   fi
 done
 [ "$ALL_OK" -eq 1 ] && ok "${#MICROSERVICES[@]} 容器 INTERNAL_CALL_SECRET=48"
+echo
+
+# 8. SkyWalking OAP 运行时冒烟 (L3) —— 与前置静态门禁 check_sw_oap_config 分工:
+#    静态门禁已在 [前置] 阻断; 本步补运行时五级 (容器健康/agent 真注入/段落盘/
+#    GraphQL 可读), 堵住 M7-01 "静态绿但运行时从未证实" 的口径缺口 (2026-12-13 审计)。
+#    退出码 2 = 探针不可信 (未判定) —— 按红处理但措辞区分, 不冒充被测对象失败的证据。
+echo "[8/8] SkyWalking OAP 运行时冒烟 ..."
+# 注意: 本脚本无 `set -e`, 冒烟失败靠 rc 分发到 ok/fail, 不可改管道判定退出码
+bash "$SCRIPT_DIR/deploy/tests/smoke_sw_oap_runtime.sh" 2>&1 | sed 's/^/  /'
+SW_SMOKE_RC=${PIPESTATUS[0]}
+case $SW_SMOKE_RC in
+  0) ok "SkyWalking OAP 运行时冒烟五级全过" ;;
+  1) fail "SkyWalking OAP 运行时冒烟失败 (见上五级证据)" ;;
+  2) fail "SkyWalking OAP 冒烟探针不可信 (未判定, rc=2)" ;;
+  *) fail "SkyWalking OAP 冒烟异常退出 rc=$SW_SMOKE_RC" ;;
+esac
 echo
 
 echo "=========================================="

@@ -272,7 +272,13 @@ jobs:
           python3 docs/demos/notification-websocket-e2e.py
 
       - name: Upload E2E logs on failure
-        if: failure()
+        # 2026-12-13 E2E run 49038005369 实证: 仅 failure() 时 job 被超时
+        # 取消(cancelled)时此步会被跳过, .e2e-up.log 等失败现场全部丢失,
+        # 排查只能靠猜。改用 !cancelled(): 失败与成功都上传(成功便于复盘),
+        # 只在 job 被取消时跳过 —— 取消后 runner 直接销毁, 此步即便允许
+        # 也执行不了; 取消场景的现场靠 verify-e2e.sh 的 tee 双写,
+        # 卡点在取消前已回显到 job 日志。
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: e2e-logs-${{ github.run_id }}

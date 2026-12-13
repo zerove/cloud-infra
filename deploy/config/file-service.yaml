@@ -6,8 +6,8 @@ spring:
   rabbitmq:
     host: cloud-rabbitmq
     port: 5672
-    username: ${RABBITMQ_USER:guest}
-    password: ${RABBITMQ_PASSWORD:guest}
+    username: ${RABBITMQ_USER:?}
+    password: ${RABBITMQ_PASSWORD:?}
   cloud:
     openfeign:
       client:
@@ -36,7 +36,7 @@ spring:
   datasource:
     url: jdbc:postgresql://${SPRING_DATASOURCE_HOST:cloud-postgres}:${SPRING_DATASOURCE_PORT:5432}/cloud_infra
     username: ${SPRING_DATASOURCE_USERNAME:postgres}
-    password: ${SPRING_DATASOURCE_PASSWORD:password}
+    password: ${SPRING_DATASOURCE_PASSWORD:?}
     driver-class-name: org.postgresql.Driver
     hikari:
       maximum-pool-size: ${HIKARI_MAX_POOL_SIZE:20}
@@ -91,8 +91,8 @@ file:
       path: /data/uploads
     minio:
       endpoint: ${MINIO_ENDPOINT:http://cloud-minio:9000}
-      access-key: ${MINIO_ACCESS_KEY:minio-dev-user}
-      secret-key: ${MINIO_SECRET_KEY:minio-dev-secret-12345678}
+      access-key: ${MINIO_ACCESS_KEY:?}
+      secret-key: ${MINIO_SECRET_KEY:?}
       # 桶名必须与 FileController 签名直传硬编码的 "cloud-infra-files" 一致。
       # 2026-10-06 实测: 不一致时常规上传报 NoSuchBucket; 小文件走本地故不受影响,
       # 于是缺陷长期只在大文件路径上暴露。
