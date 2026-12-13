@@ -130,10 +130,13 @@ check_s5_graphql_readable() {
   end="$(TZ=Asia/Shanghai date '+%Y-%m-%d %H%M')"
   local body_file; body_file="$(mktemp)"; trap "rm -f '$body_file'" EXIT
   : > "$body_file"
+  # 时间窗以内联字面量写入查询 (不用 variables+$d 形式): 该形式请求体被
+  # OAP 拒收 (远程 E2E 实测 400 Failed to parse a JSON document);
+  # 内联字面量本地真容器实测 200 并正常返回服务列表。
   http="$(timeout 15 curl -s -o "$body_file" -w '%{http_code}' \
     -X POST "http://127.0.0.1:${HTTP_PORT}/graphql" \
     -H 'Content-Type: application/json' \
-    -d "{\"query\":\"query(\\\$d:Duration!){getAllServices(duration:\\\$d){id name}}\",\"variables\":{\"d\":{\"start\":\"$start\",\"end\":\"$end\",\"step\":\"MINUTE\"}}}" \
+    -d "{\"query\":\"{getAllServices(duration:{start:\\\"$start\\\",end:\\\"$end\\\",step:MINUTE}){id name}}\"}" \
     2>/dev/null)"; rc=$?
   [[ $rc -ne 0 || -z "$http" ]] && probe_dead "S5" "curl 12800/graphql rc=$rc"
   [[ "$http" == "200" ]] || fail_at "S5" "GraphQL HTTP=$http, 响应体: $(head -c 400 "$body_file")"
@@ -169,7 +172,13 @@ mode = sys.argv[1]
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_POST(self):
-        ln = int(self.headers.get('Content-Length', 0)); self.rfile.read(ln)
+        ln = int(self.headers.get('Content-Length', 0)); raw = self.rfile.read(ln)
+        # 回归守护: variables+$d 形式会被真 OAP 拒收 (远程 E2E 实测 400),
+        # 桩对该形态返回 400, 使改回旧形式时自测必红
+        if b'\\$d' in raw or b'variables' in raw:
+            body = b'Failed to parse a JSON document (stub: variables form rejected)'
+            self.send_response(400); self.send_header('Content-Length', str(len(body))); self.end_headers()
+            self.wfile.write(body); return
         if mode == 'good':
             body = b'{"data":{"getAllServices":[{"id":"1","name":"notification-service"}]}}'
         elif mode == 'empty':
