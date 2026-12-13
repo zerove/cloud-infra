@@ -13,6 +13,12 @@ podman-compose 对 service_healthy 依赖 while True 无限等待 ->
 本守护断言: deploy/config/*.yaml 与各模块 application.yml 中
 所有 ${VAR:?} 变量, 必须在对应微服务的 compose environment 段
 中以 ${VAR...} 形式出现 (即有透传来源)。
+
+反向同样必须成立 (E2E run 49048609878): 地址变量不得从 .env
+透传进容器。.env/.env.example 里的 localhost 地址是给宿主机
+直连的; 注入容器会覆盖 deploy/config 的 cloud-* 默认值, 使应用
+连到容器自身而 Connection refused。地址变量清单见下
+HOST_ADDRESS_VARS, 它们应由 deploy/config 的 cloud-* 默认值提供。
 """
 from __future__ import annotations
 
@@ -38,6 +44,19 @@ CONFIG_TO_SERVICE = {
 
 PLACEHOLDER_RE = re.compile(r"\$\{([A-Z][A-Z0-9_]*):\?\}")
 
+# 有意不在容器 environment 中透传的宿主直连地址变量（见文件头说明）。
+HOST_ADDRESS_VARS = {
+    "SPRING_DATASOURCE_HOST",
+    "SPRING_DATASOURCE_PORT",
+    "SPRING_DATA_REDIS_HOST",
+    "SPRING_DATA_REDIS_PORT",
+    "MINIO_ENDPOINT",
+    "NACOS_ADDR",
+    "NACOS_HOST",
+    "NACOS_PORT",
+    "ELASTICSEARCH_URIS",
+}
+
 
 def required_vars(path: Path) -> set[str]:
     if not path.exists():
@@ -55,18 +74,27 @@ def service_block(compose_text: str, service: str) -> str:
 
 
 def check(compose_text: str, root: Path) -> list[str]:
+    import yaml
+
+    try:
+        services = yaml.safe_load(compose_text).get("services", {})
+    except Exception as exc:  # noqa: BLE001 - 守护脚本的职责就是报告解析失败
+        return [f"compose YAML 解析失败: {exc}"]
     problems: list[str] = []
     for service in MICROSERVICES:
-        block = service_block(compose_text, service)
-        if not block:
+        svc = services.get(service)
+        if not isinstance(svc, dict):
             problems.append(f"compose 中找不到服务 {service}")
             continue
+        env = svc.get("environment") or {}
+        env_keys = set(env) if isinstance(env, dict) else {
+            str(e).split("=", 1)[0] for e in env
+        }
         # 该服务需要的变量: 自己的 deploy/config + 自己的 application.yml
         need: set[str] = set()
-        for cfg, svc in CONFIG_TO_SERVICE.items():
-            if svc == service:
+        for cfg, svc_name in CONFIG_TO_SERVICE.items():
+            if svc_name == service:
                 need |= required_vars(root / "deploy/config" / cfg)
-        # 模块 application.yml (路径按服务名映射)
         candidates = [
             root / f"cloud-infra-modules/{service}-module/src/main/resources/application.yml",
             root / f"cloud-infra-modules/{service}-service/src/main/resources/application.yml",
@@ -76,8 +104,11 @@ def check(compose_text: str, root: Path) -> list[str]:
         for c in candidates:
             need |= required_vars(c)
         for var in sorted(need):
-            if f"{var}:" not in block and f"{var}=" not in block:
+            if var not in env_keys:
                 problems.append(f"{service}: 必需变量 {var} 未透传到容器环境")
+        for var in sorted(HOST_ADDRESS_VARS):
+            if var in env_keys:
+                problems.append(f"{service}: 宿主地址变量 {var} 不应透传到容器环境")
     return problems
 
 
@@ -89,7 +120,7 @@ def main() -> int:
         for p in problems:
             print(f"  - {p}")
         return 1
-    print("PASS: 全部 ${VAR:?} 占位符在容器环境中有透传来源")
+    print("PASS: ${VAR:?} 占位符均有透传来源，且宿主地址变量未注入容器")
     return 0
 
 
