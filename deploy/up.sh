@@ -346,7 +346,11 @@ nacos_config_diff() {
   local filename
   filename=$(basename "$file")
   local remote
-  remote=$(curl -sf "$NACOS_URL/nacos/v3/client/cs/config?dataId=$filename&groupName=DEFAULT_GROUP&namespaceId=public" 2>/dev/null || echo "")
+# 所有探测型 curl 必须带 --max-time: 无超时单请求可无限阻塞,
+# 直接吃光 job 40 分钟预算（2026-12-13, run 49038005369: step 3 无输出 32 分钟）。
+# 旧 curl 默认无上限, 服务半死不活时请求可挂死数小时, 而等待循环本身有界,
+# 于是病灶只表现为「整步无输出超时取消」。10s 与 verify-e2e.sh 探针口径一致。
+  remote=$(curl -sf --max-time 10 "$NACOS_URL/nacos/v3/client/cs/config?dataId=$filename&groupName=DEFAULT_GROUP&namespaceId=public" 2>/dev/null || echo "")
   # v3 API 返回 JSON 包装 {data:{content:...}}, 提取 content 字段
   remote=$(echo "$remote" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('data',{}).get('content',''))" 2>/dev/null || echo "$remote")
   local local_content
@@ -377,7 +381,7 @@ nacos_config_upload() {
     *.properties) ctype="properties" ;;
     *.xml) ctype="xml" ;;
   esac
-  resp=$(curl -sf -X POST "$NACOS_URL/nacos/v3/admin/cs/config" \
+  resp=$(curl -sf --max-time 10 -X POST "$NACOS_URL/nacos/v3/admin/cs/config" \
     --data-urlencode "dataId=$filename" \
     --data-urlencode "groupName=DEFAULT_GROUP" \
     --data-urlencode "namespaceId=public" \
@@ -398,7 +402,7 @@ if [ "$SYNC_ONLY" -eq 1 ]; then
   NACOS_URL="http://localhost:8848"
   echo "=== Nacos 配置同步模式 (仅推送, 不启动基础设施) ==="
   # 先确认 Nacos 在跑
-  if ! curl -sf "$NACOS_URL/nacos/v3/client/cs/config?dataId=health&groupName=DEFAULT_GROUP&namespaceId=public" > /dev/null 2>&1; then
+  if ! curl -sf --max-time 10 "$NACOS_URL/nacos/v3/client/cs/config?dataId=health&groupName=DEFAULT_GROUP&namespaceId=public" > /dev/null 2>&1; then
     echo "✗ Nacos 未就绪 ($NACOS_URL), 请先 ./deploy/up.sh 启动基础设施" >&2
     exit 1
   fi
@@ -476,7 +480,7 @@ NACOS_READY=0
 # 180s 与 ES 首启预算对齐；失败必须显式 exit，不能带着未就绪 Nacos 继续。
 for i in $(seq 1 90); do
     # Nacos 3.2+ 移除 v1 HTTP API, 使用 v3 open API 探测
-    if curl -sf "$NACOS_URL/nacos/v3/client/cs/config?dataId=health&groupName=DEFAULT_GROUP&namespaceId=public" > /dev/null 2>&1; then
+    if curl -sf --max-time 10 "$NACOS_URL/nacos/v3/client/cs/config?dataId=health&groupName=DEFAULT_GROUP&namespaceId=public" > /dev/null 2>&1; then
         echo "Nacos 已就绪 (等待 $((i*2))s)"
         NACOS_READY=1
         break
@@ -539,7 +543,7 @@ for attempt in $(seq 1 15); do
   for file in "$CONFIG_DIR"/*.yaml "$CONFIG_DIR"/*.json; do
     [ -e "$file" ] || continue
     filename=$(basename "$file")
-    content=$(curl -sf "$NACOS_URL/nacos/v3/client/cs/config?dataId=$filename&groupName=DEFAULT_GROUP&namespaceId=public" 2>/dev/null)
+    content=$(curl -sf --max-time 10 "$NACOS_URL/nacos/v3/client/cs/config?dataId=$filename&groupName=DEFAULT_GROUP&namespaceId=public" 2>/dev/null)
     [ -n "$content" ] || MISSING_CFG+=("$filename")
   done
   if [ "${#MISSING_CFG[@]}" -eq 0 ]; then
@@ -554,7 +558,7 @@ if [ "$CONFIG_READY" -eq 1 ]; then
   # Nacos 在同步后可能因 Derby/资源问题重启导致配置丢失；做短暂稳定性确认。
   sleep 3
   for i in $(seq 1 30); do
-    if curl -sf "$NACOS_URL/nacos/v3/client/cs/config?dataId=health&groupName=DEFAULT_GROUP&namespaceId=public" > /dev/null 2>&1; then
+    if curl -sf --max-time 10 "$NACOS_URL/nacos/v3/client/cs/config?dataId=health&groupName=DEFAULT_GROUP&namespaceId=public" > /dev/null 2>&1; then
       echo "  ✓ Nacos 同步后仍可用 ($((i*2))s 内确认)"
       break
     fi
@@ -675,7 +679,7 @@ done
 # 等待 RabbitMQ 就绪
 echo "=== 6. 等待 RabbitMQ 就绪 ==="
 for i in $(seq 1 10); do
-    if curl -sf http://localhost:15672 > /dev/null 2>&1; then
+    if curl -sf --max-time 10 http://localhost:15672 > /dev/null 2>&1; then
         echo "RabbitMQ 已就绪"
         break
     fi
@@ -692,7 +696,7 @@ echo "=== 7. 等待 Elasticsearch 就绪 ==="
 # 连续两次红灯的真因, 而失败消息又被 'compose 启动失败' 的措辞掩盖成另一个问题。
 # 180s 是首启预算; 之后重启因数据卷已存在会快得多。
 for i in $(seq 1 90); do
-    if curl -sf http://localhost:9200 > /dev/null 2>&1; then
+    if curl -sf --max-time 10 http://localhost:9200 > /dev/null 2>&1; then
         echo "Elasticsearch 已就绪 (等待 $((i*2))s)"
         break
     fi
@@ -745,7 +749,7 @@ ES_SETTINGS_PAYLOAD='{"persistent":{
   "cluster.routing.allocation.disk.watermark.flood_stage.frozen":"99%",
   "cluster.routing.allocation.disk.watermark.flood_stage.frozen.max_headroom":"1GB"
 }}'
-if ES_RESP=$(curl -sf -X PUT http://localhost:9200/_cluster/settings \
+if ES_RESP=$(curl -sf --max-time 10 -X PUT http://localhost:9200/_cluster/settings \
       -H 'Content-Type: application/json' -d "$ES_SETTINGS_PAYLOAD" 2>/dev/null) \
    && echo "$ES_RESP" | grep -q '"acknowledged":true'; then
   echo "  ✓ ES 磁盘水位阈值已下调 (flood_stage=99%, max_headroom=1GB)"
@@ -760,7 +764,7 @@ fi
 # 等待 Prometheus 就绪
 echo "=== 8. 等待 Prometheus 就绪 ==="
 for i in $(seq 1 10); do
-    if curl -sf http://localhost:9090/-/healthy > /dev/null 2>&1; then
+    if curl -sf --max-time 10 http://localhost:9090/-/healthy > /dev/null 2>&1; then
         echo "Prometheus 已就绪"
         break
     fi
@@ -772,7 +776,7 @@ done
 # 等待 Sentinel Dashboard 就绪
 echo "=== 9. 等待 Sentinel Dashboard 就绪 ==="
 for i in $(seq 1 10); do
-    if curl -sf http://localhost:8858 > /dev/null 2>&1; then
+    if curl -sf --max-time 10 http://localhost:8858 > /dev/null 2>&1; then
         echo "Sentinel Dashboard 已就绪"
         break
     fi

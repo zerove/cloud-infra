@@ -1033,7 +1033,28 @@ echo
 # 同样是门禁假通过。
 echo "[3/7] 启动基础设施 + 微服务 (deploy/up.sh --full) ..."
 UP_LOG="$SCRIPT_DIR/.e2e-up.log"
-if ./deploy/up.sh --full > "$UP_LOG" 2>&1; then
+# ⚠️ 输出必须同时落盘并实时回显（2026-12-13, run 49038005369 实证）:
+#   原写法只重定向到 $UP_LOG, up.sh 内的 curl 无超时上限时整段输出被吞,
+#   step 3 无任何输出长达 32 分钟直至 job 被超时取消 —— 且卡点不可见。
+#   tee 双写后 step 日志能看到 up.sh 走到哪一步, 同时 runner 上仍保留完整
+#   副本供 [5/7] 诊断逻辑读取。|| true 兼容旧版 bash 不支持 pipefail 的环境。
+if ./deploy/up.sh --full 2>&1 | tee "$UP_LOG" || true; then
+  # ⚠️ tee 的管道退出码是 tee 本身的, 不反映左侧命令。必须用 PIPESTATUS
+  #   判 up.sh 真实退出码, 否则 up.sh 失败会被误判成功（与此前
+  #   `| tail -3` 后无条件 PASS 是同一类假门禁, 见上方 2026-10-02 记录）。
+  UP_RC=${PIPESTATUS[0]}
+  if [ "$UP_RC" -ne 0 ]; then
+    fail "deploy/up.sh --full 退出码 $UP_RC (管道左侧真实状态, tee 会吞掉真实退出码)"
+    # 完整日志始终留档一份（与下方 else 失败分支同口径）: 供产物上传步读取,
+    # 否则失败现场只在 job 日志末尾几行, 且管道本身已把输出回显过一遍。
+    cp "$UP_LOG" "$SCRIPT_DIR/.e2e-up-final.log" 2>/dev/null || true
+    if [ -s "$UP_LOG" ]; then
+      tail -120 "$UP_LOG" >&2 || true
+    fi
+    dump_container_diagnostics 2>/dev/null || true
+    # 与下方失败分支同口径: 打印诊断后直接 exit 1, 不能带着未起容器继续跑后续步骤。
+    exit 1
+  fi
   ok "compose 启动 + Nacos 配置同步完成"
   # ⚠️ 成功路径同样要留档（2026-10-03）。up.sh 返回 0 **不等于**微服务起来了:
   # CI run 37064502008 里 up.sh 报 PASS, 而 6 个微服务容器全部 absent
