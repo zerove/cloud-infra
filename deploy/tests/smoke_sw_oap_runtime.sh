@@ -97,7 +97,9 @@ check_s3_agent_injected() {
     [[ "$env" == "true" ]] || continue
     # env 为真还不够: entrypoint 在 agent jar 缺失时打 WARN 后无 agent 启动,
     # 必须同时看到启用日志行才算真注入 (L1 结构证据 + 触发证据)。
-    log="$(probe "$RUNNER" logs --tail 200 "$c")"
+    # 取样必须取**头部**: 启用行由 entrypoint 在 JVM 启动前打出, 业务日志
+    # 一长就被挤出尾部窗口 (2026-12-13 远程 E2E 实测: 尾 200 行恒 miss)。
+    log="$(probe "$RUNNER" logs "$c" | head -50)"
     if printf '%s' "$log" | grep -q '\[skywalking\] agent enabled'; then
       hit="$c"; break
     fi
@@ -205,8 +207,14 @@ case "$1" in
       *) exit 0 ;;
     esac ;;
   logs)
-    if [[ "${SW_FAKE_NOLOG:-}" == "1" ]]; then echo '[skywalking] WARN: agent jar not found, falling back to no-agent';
-    else echo '[skywalking] agent enabled: service=notification-service oap=cloud-skywalking-oap:11800'; fi ;;
+    # S3 改头部取样后: 桩按是否带 --tail 区分。带 --tail 的尾部窗口
+    # 只吐业务行 (模拟启用行已被挤出), 不带才吐完整日志 (启用行在头)。
+    case "$*" in *--tail*)
+      echo 'app log line (tail window)' ;;
+    *)
+      if [[ "${SW_FAKE_NOLOG:-}" == "1" ]]; then echo '[skywalking] WARN: agent jar not found, falling back to no-agent';
+      else echo '[skywalking] agent enabled: service=notification-service oap=cloud-skywalking-oap:11800'; fi ;;
+    esac ;;
   *) exit 0 ;;
 esac
 STUB
@@ -254,6 +262,9 @@ PYEOF
   start_fake good;   SW_FAKE_STATE=nohealth SW_FAKE_SEGCOUNT=3 run_case 0 "health=starting+POST探活成功被判 PASS"; stop_fake
   # 负向 8: health=starting 且 POST 探活失败必须 FAIL (S2 兜底负向)
   start_fake good;   SW_FAKE_STATE=nohealth-badprobe SW_FAKE_SEGCOUNT=3 run_case 1 "health=starting+探活失败被判 FAIL"; stop_fake
+  # 负向 9: 启用行只在日志头部 (尾窗无) 时 S3 必须 PASS —— 头部取样回归守护
+  # (桩 logs 带 --tail 只吐业务行, 不带吐启用行; 若 S3 改回 --tail 本例即红)
+  start_fake good;   SW_FAKE_STATE=up SW_FAKE_SEGCOUNT=3 run_case 0 "启用行仅在头部被判 PASS(S3头部取样)"; stop_fake
 
   [[ $failures -eq 0 ]] && { green "SELF-TEST PASS 探针负向对照全过 (好数据绿 / 坏数据红 / 探针死未判定)"; return 0; }
   red "SELF-TEST FAIL: $failures 例负向对照未按预期变色 —— 探针不可信"; return 1
