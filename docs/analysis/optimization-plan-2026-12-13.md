@@ -4,7 +4,8 @@ category: planning
 tags: [optimization, security, quality-gates, deployment]
 difficulty: 高级
 created: 2026-12-13
-status: proposed
+status: implemented
+merged: PR #180 (merge commit 6891228c, 2026-12-13)
 ---
 
 # cloud-infra 优化计划
@@ -32,7 +33,7 @@ status: proposed
 | 技术栈 | Java 25、Spring Boot 4.1.0、Spring Cloud 2025.1.3、gRPC 1.86 |
 | 覆盖门槛 | 各模块 BUNDLE 行覆盖 0.15-0.25 不等，关键包 0.80；父 POM 无 jacoco rules，逐模块复制 |
 | CI | 仅 3 个 workflow（ci、e2e、benchmark-gate），全部 push/PR 触发 |
-| 当前分支 | fix/optimization-t1-guards 领先 master 7 提交，未合入 |
+| 当前分支 | fix/optimization-t1-guards 已随 PR #180 合入 master（merge commit `6891228c`），本地/远端分支已清理 |
 | 实编证据 | cloud-infra-common 与 framework-web 编译 SUCCESS |
 
 ## 2. P0：密钥与守卫接线（1 周内）
@@ -97,6 +98,7 @@ status: proposed
 
 1. jacoco rules 上移父 POM `<pluginManagement>`，各模块只声明覆盖阈值属性（`jacoco.line.minimum` 等），禁止逐模块复制 limit 块。
 2. 阈值分阶段上调并写进同一属性表：第一阶段全模块下限对齐到 0.35（system-module 先补测再执行），第二阶段 0.50，第三阶段按模块成熟度分级（framework/common 高于业务模块）。
+   > **落地状态（2026-12-13，PR #180）**：第一阶段（上移父 POM + 属性化）已落地。父 POM `<pluginManagement>` 为规则唯一来源，各模块仅声明 `jacoco.line.minimum` 等阈值属性，`<limit>` 块只剩父 POM 一处。已对齐 0.35 的模块：auth、notification、file；尚未对齐：gateway（0.20）、system-module（0.15）、search（0.25）、demo（0.25），父 POM 默认 0.15。第二阶段（全模块 0.50）与第三阶段分级未实施，仍属后续计划，不在本计划验收内。search 关键包存在 `jacoco.keypackages` 自定义 include，未发现 0.20 关键包下限的单独豁免声明，复核结论见后续 issue。
 3. search-service 的关键包 0.20 与整体持平项单独复核：补齐该包测试或降为明确豁免并注明原因。
 
 ### 4.3 验收
@@ -130,7 +132,7 @@ compose 24 服务（含 SkyWalking 与 Jaeger 两套追踪）、K8s 7 个 Helm C
 
 ## 6. P1：分支与发布纪律（持续）
 
-1. 当前 fix 分支 7 个提交完成验证后合回 master，避免长期漂移（基线问题与 optimization 分支叠加时优先合入）。
+1. `fix/optimization-t1-guards` 已合入 master（PR #180，merge commit `6891228c`）；本地/远端分支已清理，后续优化继续走新分支 + PR。
 2. 版本单一来源：pom 版本、tag、ARCHITECTURE 状态行由 CI 一致性检查守护。
 3. 每次发布前跑 benchmark-gate 与 e2e 的负对照，再跑全量 verify。
 
@@ -144,8 +146,8 @@ compose 24 服务（含 SkyWalking 与 Jaeger 两套追踪）、K8s 7 个 Helm C
 |---|---|---|
 | 第 1 周 | 守卫接线 + dev 值轮换/占位 + 历史推送决策 | CI 负对照可触发、历史无明文 |
 | 第 1 周 | ARCHITECTURE 去重对齐 | 每能力一章一引用 |
-| 第 2-4 周 | jacoco 上移父 POM + 阈值到 0.35 | 唯一来源、`mvn verify` 全绿 |
-| 第 2-4 周 | fix 分支合入 master | 分支清零 |
+| 第 2-4 周 | jacoco 上移父 POM + 阈值到 0.35（已部分落地，auth/notification/file 达标，全模块对齐未完） | 唯一来源已达成、`mvn verify` 全绿（远程 E2E 独立工作流实测；`mvn verify -DskipStaticGates=false` 全量本地验收尚未执行，不作已达成声明） |
+| 第 2-4 周 | fix 分支合入 master（已完成，PR #180） | 分支清零 |
 | 本季度 | 部署收敛（单追踪、主次路径） | 默认拓扑与文档一致 |
 | 持续 | 框架准入执行 | 新能力有第二使用方 |
 

@@ -34,11 +34,11 @@ This document serves as the master tracking list for the `cloud-infra` project, 
 | M6-04 编排引擎 | 已删（原 764 行） | **0** | ⛔ 已删除(2026-12-13) |
 | M6-05 OpenAPI | ~300 行 | **0** | ⚪ |
 | M6-06 Dashboard | 面板文件在场 | **0** (无业务引用证据) | ⚪ |
-| M7-01 SkyWalking | 部署态注入在场 | 6 模块 (段数据运行时证据未证实) | ⚠️ |
+| M7-01 SkyWalking | 部署态注入在场 | 6 模块 (五级探针远程 E2E 实测全过: 段表 2 表共 2958 行, 见下) | 🟢 (2026-12-13 远程证据齐备升格) |
 | M7-02 gRPC | 345 行 | 1 (仅 system-module, 默认关闭) | ⛔ 冻结 |
 | M7-03 WebSocket | 组件完成 | notification-service (生产入口未验收, 见事项 25) | ⚠️ |
 
-**双口径 (2026-12-13 复核)**: 传统口径条目近全绿; 按完成定义口径, M6/M7 共 12 项中 🟢 真实完成 **2** 项 (M6-01、M6-02), ⚪ 未启用 2 项, ⚠️ 部分证实 2 项, ⛔ 冻结或已删 6 项。此前单写的「1/6」仅指 M6 六项分母, 与 M7 并表统计不一致, 自此以本表双口径为准。M6-04 编排引擎于 2026-12-13 因零业务入口整删 (WorkflowEngine + WorkflowStepHandler + 自动配置共 12 文件), 由 ⚪ 转 ⛔, 故 ⚪ 3→2、⛔ 5→6。
+**双口径 (2026-12-13 复核)**: 传统口径条目近全绿; 按完成定义口径, M6/M7 共 12 项中 🟢 真实完成 **3** 项 (M6-01、M6-02、M7-01), ⚪ 未启用 2 项, ⚠️ 部分证实 1 项 (M7-03, 组件闭环但生产入口未验收), ⛔ 冻结或已删 6 项。此前单写的「1/6」仅指 M6 六项分母, 与 M7 并表统计不一致, 自此以本表双口径为准。M6-04 编排引擎于 2026-12-13 因零业务入口整删 (WorkflowEngine + WorkflowStepHandler + 自动配置共 12 文件), 由 ⚪ 转 ⛔, 故 ⚪ 3→2、⛔ 5→6。M7-01 于 2026-12-13 升格: 远程 E2E 五级探针 (S1 容器运行 / S2 健康 / S3 agent 注入 / S4 段落盘 2958 行 / S5 GraphQL 读) 全过 (run `49099674783`, 2026-12-13T11:00Z), 满足三证据齐备, 由 ⚠️ 转 🟢, 故 🟢 2→3、⚠️ 2→1。
 
 ### ✅ M6-01 于 2026-10-01 从 ⚠️ 升为 🟢
 
@@ -329,6 +329,7 @@ codegen 部分已于 2026-09-29 降级为 `⚪` 可选开发工具 (仅 1 张表
   - ⚪ **2026-09-29 复核**: 6 个 panel 中, 仅 `auth.login.attempts` / `file.upload.failures` 有对应 `@BusinessMetric` 产生点, 其余面板数据源缺失
 - [x] 🟢 **M7-01 SkyWalking 默认开启** (commit 937e3de): 6 Dockerfile `COPY --from=apache/skywalking-java-agent` + `ENTRYPOINT ["/app/agent-entrypoint.sh"]` 注入 `-javaagent` + compose 6 业务模块加 SW env + depends_on cloud-skywalking-oap
   - ✅ **2026-09-29 复核**: agent 确实打进镜像且 entrypoint 生效, 非仅设环境变量
+  - ✅ **2026-12-13 升格 🟢**: 远程 E2E 五级探针全过 (S1–S5, S4 段表 2 表共 2958 行、S5 GraphQL 含业务服务名, run `49099674783`), 三证据齐备
 - [x] 🟢 **M6-01 Phase D Dockerfile 路径修复** (commit 0f1e169, 验证 commit 66ec01a): 6 Dockerfile `COPY deploy/...` 路径 + compose build context `..` 修复, `./deploy/up.sh --full` 可成功 build 镜像
 - [x] ⚠️ **M7-03 WebSocket 鉴权改造** (commits 6c20099 + 6c30458): Phase A Filter + Configurator 协同 (解决 tyrus 2.2 + jwaa 2.2 HandshakeResponse 缺失) + 7 测试; Phase B TLS 配置 (PKCS12 keystore + Nginx wss:// 终止 + 证书生成脚本); 文档 ARCHITECTURE.md §5
   - **2026-12-11 对账降级**: 组件与握手鉴权已闭环, 但生产入口路径未定版且无真实消费者验收 (事项 25 in progress), 按完成定义不得标记整体完成, 与下方收尾段「M7-03 不应整体关闭」统一

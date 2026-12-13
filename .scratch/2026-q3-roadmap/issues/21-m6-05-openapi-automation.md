@@ -139,3 +139,8 @@ $ ./build-openapi.sh
 - 现有 SwaggerConfig (system-module)
 - springdoc-openapi-starter-webmvc-ui (已集成)
 - M6-04 (commit 6368262 关联 kickoff)
+## 对账补记 (2026-12-13)
+
+- 复核实况: `@EnableOpenApi` 业务 0 处, `OpenApiExporter` 无业务装配 (rg 实测 2026-12-13)。
+- 当前标记: ⚪ Built, Unused (代码与聚合脚本在场但零业务引用, 见 ROADMAP M6-05 行), 不得计入完成, 不在其上继续构建。
+- 启用前提: 出现真实消费方 (如前端联调/网关聚合) 后再行接入。

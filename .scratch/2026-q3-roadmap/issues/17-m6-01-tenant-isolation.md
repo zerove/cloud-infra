@@ -200,3 +200,8 @@ TenantSqlInterceptorTest:
 - PRD M6-01 (`.scratch/2026-q3-roadmap/PRD.md`)
 - v1.0.0 release (tag on origin)
 - 现有 `DataScopeInterceptor` (M6-01 复用 `@DataScope(params=...)` 路径)
+## 对账补记 (2026-12-13)
+
+- 本 issue 结论仍成立且已升格: 部署态三服务开关开启, 类级 `@TenantFilter` 12 处 (2026-12-11 实测), 租户身份绑 JWT claim 而非客户端自选 (commit `adefc3b`)。
+- 当前标记: 🟢 Completed (见 ROADMAP「按被使用标准重算」表 M6-01 行)。
+- 本补记仅同步口径, 不改变结论; 历史"透传 X-Tenant-Id"描述已由 `adefc3b` 更正, 以代码与 ROADMAP 为准。

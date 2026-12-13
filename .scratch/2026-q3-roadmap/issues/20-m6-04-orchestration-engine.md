@@ -191,3 +191,8 @@ PluginContext.getService(pluginClass)
 - 现有 Plugin 机制 (cloud-infra-framework/framework-web/plugin/*)
 - ADR-010 插件安全模型 (dev-only 热部署)
 - M6-01/02/03 已完成 (commit 17ee31a/09340da)
+## 后续处置 (2026-12-13 对账补记)
+
+- 本 issue 的"已上线"结论已失效: WorkflowEngine + WorkflowStepHandler + 自动配置共 12 文件已于 2026-12-13 整删, 全仓残留期望 0 (零业务入口)。
+- 当前标记: ⛔ 已删除 (见 ROADMAP「按被使用标准重算」表 M6-04 行, ⚪→⛔)。
+- 复活条件: 第二个真实业务用例出现时再按准入原则评估, 不预先恢复。
