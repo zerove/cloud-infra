@@ -11,10 +11,13 @@
 #
 # 五级递进 (任一失败即整体失败, 并打印该级实测证据):
 #   S1 容器在跑          cloud-skywalking-oap State.Running=true
-#   S2 健康探活          容器 health=healthy, 或容器内 wget 12800/graphql 有响应
-#                        (2026-12-13 实测纠正: 旧探活路径 /public/graph 在
-#                        OAP 10.1.0 实测 404, 真实端点是 /graphql; compose
-#                        healthcheck 已同步改 —— 见 deploy/compose.yaml)
+#   S2 健康探活          容器 health=healthy, 或容器内 POST 探活应答
+#                        (纠正史: 旧路径 /public/graph 在 OAP 10.1.0
+#                        实测 404; 只改 /graphql 仍不够 —— GET 实测
+#                        405, wget 对 4xx 非零退出, 远程 E2E 实测
+#                        health 恒 unhealthy。必须 POST 查询, 实测
+#                        {__typename} 返回 200。compose healthcheck
+#                        已同步 —— 见 deploy/compose.yaml)
 #   S3 agent 真注入      ≥1 个业务容器内 SW_AGENT_ENABLED=true
 #                        **且**近 200 行日志出现 "[skywalking] agent enabled"
 #                        (只查 env 不够: entrypoint 在 jar 缺失时静默回落无 agent 启动)
@@ -78,11 +81,12 @@ check_s2_healthy() {
   if [[ "$health" == "healthy" ]]; then
     green "PASS S2 healthy (容器 healthcheck)"; return 0
   fi
-  # healthcheck 缺失/starting 时兜底: 容器内直探 GraphQL HTTP 端口
-  if probe "$RUNNER" exec "$OAP_CONTAINER" wget -q -O /dev/null "http://localhost:12800/graphql"; then
-    green "PASS S2 healthy (容器内 wget 12800/graphql; health 字段='$health')"; return 0
+  # healthcheck 缺失/starting 时兜底: 容器内 POST 查询探活。GET /graphql
+  # 在 OAP 10.1.0 实测 405 (GNU wget 对 4xx 非零退出), 故必须发 POST。
+  if probe "$RUNNER" exec "$OAP_CONTAINER" wget -q -O /dev/null --post-data='{"query":"{__typename}"}' --header='Content-Type: application/json' "http://localhost:12800/graphql"; then
+    green "PASS S2 healthy (容器内 POST 探活 12800/graphql; health 字段='$health')"; return 0
   fi
-  fail_at "S2" "OAP 不健康: health='$health' 且容器内 wget 12800 失败"
+  fail_at "S2" "OAP 不健康: health='$health' 且容器内 POST 探活失败"
 }
 
 check_s3_agent_injected() {
@@ -183,6 +187,10 @@ case "$1" in
   inspect)
     [[ "${SW_FAKE_STATE:-}" == "dead" ]] && { echo false; exit 0; }
     [[ "${SW_FAKE_STATE:-}" == "inspect-timeout" ]] && exit 124
+    # S2 无健康字段 (starting) 场景: 逼走兜底 POST 探活 (负向对照 7/8)
+    if [[ "${SW_FAKE_STATE:-}" == "nohealth" || "${SW_FAKE_STATE:-}" == "nohealth-badprobe" ]]; then
+      case "$*" in *Health*) echo starting;; *) echo true;; esac; exit 0;
+    fi
     case "$*" in *Health*) echo healthy;; *) echo true;; esac ;;
   exec)
     shift; shift  # 去掉容器名
@@ -190,7 +198,10 @@ case "$1" in
       *SW_AGENT_ENABLED*) echo true ;;
       *pg_tables*) echo segment ;;
       *"count(*)"*) echo "${SW_FAKE_SEGCOUNT:-3}" ;;
-      *wget*) exit 0 ;;
+      *wget*)
+        # 模拟真 OAP: 只有 POST 探活成功, GET(无 --post-data) 405 非零退出
+        [[ "${SW_FAKE_STATE:-}" == "nohealth-badprobe" ]] && exit 8
+        case "$*" in *post-data*|*POST*) exit 0;; *) exit 8;; esac ;;
       *) exit 0 ;;
     esac ;;
   logs)
@@ -239,6 +250,10 @@ PYEOF
   start_fake good;   SW_FAKE_STATE=up SW_FAKE_SEGCOUNT=3 SW_FAKE_NOLOG=1 run_case 1 "agent 未注入被判 FAIL"; stop_fake
   # 负向 6: 探针超时 (inspect rc=124) 必须 exit 2 未判定, 而非误报 FAIL
   start_fake good;   SW_FAKE_STATE=inspect-timeout SW_FAKE_SEGCOUNT=3 run_case 2 "探针超时判未判定(exit 2)"; stop_fake
+  # 负向 7: health=starting 时兜底 POST 探活成功必须 PASS (S2 兜底正向)
+  start_fake good;   SW_FAKE_STATE=nohealth SW_FAKE_SEGCOUNT=3 run_case 0 "health=starting+POST探活成功被判 PASS"; stop_fake
+  # 负向 8: health=starting 且 POST 探活失败必须 FAIL (S2 兜底负向)
+  start_fake good;   SW_FAKE_STATE=nohealth-badprobe SW_FAKE_SEGCOUNT=3 run_case 1 "health=starting+探活失败被判 FAIL"; stop_fake
 
   [[ $failures -eq 0 ]] && { green "SELF-TEST PASS 探针负向对照全过 (好数据绿 / 坏数据红 / 探针死未判定)"; return 0; }
   red "SELF-TEST FAIL: $failures 例负向对照未按预期变色 —— 探针不可信"; return 1

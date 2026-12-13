@@ -446,12 +446,17 @@ services:
     #   而 12800 走 HTTP, wget 即可探活。探活失败重试 30 次 × 5s = 150s,
     #   覆盖 OAP 首次初始化(连 PostgreSQL 建表)的耗时。
     #   端点用 /graphql 而非 /public/graph: 2026-12-13 本地隔离冒烟实测
-    #   /public/graph 返回 404 (OAP 10.1.0 无此路由), 真实查询端点是
-    #   /graphql (POST GraphQL); GET 无 body 时服务端返回校验类响应,
-    #   wget 以 HTTP 状态码判活即可。旧路径使 healthcheck 恒 unhealthy,
-    #   依赖 service_healthy 的容器会被拖住或误判。
+    #   /public/graph 返回 404 (OAP 10.1.0 无此路由)。但只改对路径不够:
+    #   同日实测 /graphql 对 GET 一律返回 405 (Method Not Allowed, 无 query
+    #   参数同样 405), GNU wget 对 4xx 以非零码退出 —— 旧写法
+    #   `wget -q -O /dev/null .../graphql` 因此恒失败, 远程 E2E 实测
+    #   health 恒 unhealthy。故探活必须发 POST 查询: 实测
+    #   POST {"query":"{__typename}"} 返回 200+GraphQL 响应体
+    #   ({"data":{"__typename":"Query"}}), 才是"服务在应答"的证据。
+    #   旧路径问题使 healthcheck 恒 unhealthy, 依赖 service_healthy 的
+    #   容器会被拖住或误判。
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:12800/graphql || exit 1"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null --post-data='{\"query\":\"{__typename}\"}' --header='Content-Type: application/json' http://localhost:12800/graphql || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 30
