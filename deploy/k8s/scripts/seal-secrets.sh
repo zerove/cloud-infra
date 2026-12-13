@@ -16,7 +16,7 @@
 set -euo pipefail
 
 NAMESPACE="${NAMESPACE:-cloud-infra}"
-SEALED_SECRET_NAME="${SEALED_SECRET_NAME:-cloud-infra-sealed-secrets}"
+SEALED_SECRET_NAME="${SEALED_SECRET_NAME:-cloud-infra-secrets}"
 DRY_RUN=false
 APPLY=false
 
@@ -43,14 +43,20 @@ if ! kubectl get deployment -n kube-system sealed-secrets-controller >/dev/null 
 fi
 
 # 定义要加密的密钥
+# 键集合与各 values.yaml 的 secretKeyRef 一一对应 (2026-12-13 核对):
+#   postgres.host / postgres.username / postgres.password -> SPRING_DATASOURCE_*
+#   jwt.secret -> AUTH_JWT_SECRET, internalCall.secret -> INTERNAL_CALL_SECRET
+#   minio.access-key / minio.secret-key -> MINIO_*
+# 历史上的 rabbitmq.password / redis.password / encryption.key 三键在全仓
+# 无任何消费端 (已以 secretKeyRef/key 全量扫描确认), 已删除, 不再生成死密钥。
 declare -A SECRETS=(
+  [postgres.host]=""
+  [postgres.username]=""
   [postgres.password]=""
   [jwt.secret]=""
+  [internalCall.secret]=""
   [minio.access-key]=""
   [minio.secret-key]=""
-  [rabbitmq.password]=""
-  [redis.password]=""
-  [encryption.key]=""
 )
 
 echo "=========================================="
@@ -65,26 +71,26 @@ generate_secret_value() {
   local value=""
   
   case $key in
+    postgres.host)
+      value="${POSTGRES_HOST:-cloud-infra-postgresql}"
+      ;;
+    postgres.username)
+      value="${POSTGRES_USER:-postgres}"
+      ;;
     postgres.password)
       value="${POSTGRES_PASSWORD:-$(openssl rand -base64 24 | tr -d '/+=' | head -c 24)}"
       ;;
     jwt.secret)
-      value="${JWT_SECRET:-$(openssl rand -base64 32 | tr -d '/+=' | head -c 32)}"
+      value="${AUTH_JWT_SECRET:-$(openssl rand -base64 32 | tr -d '/+=' | head -c 32)}"
+      ;;
+    internalCall.secret)
+      value="${INTERNAL_CALL_SECRET:-$(openssl rand -base64 32 | tr -dc 'A-Za-z0-9' | head -c 48)}"
       ;;
     minio.access-key)
       value="${MINIO_ACCESS_KEY:-$(openssl rand -base64 18 | tr -d '/+=' | head -c 18)}"
       ;;
     minio.secret-key)
       value="${MINIO_SECRET_KEY:-$(openssl rand -base64 24 | tr -d '/+=' | head -c 24)}"
-      ;;
-    rabbitmq.password)
-      value="${RABBITMQ_PASSWORD:-$(openssl rand -base64 16 | tr -d '/+=' | head -c 16)}"
-      ;;
-    redis.password)
-      value="${REDIS_PASSWORD:-$(openssl rand -base64 16 | tr -d '/+=' | head -c 16)}"
-      ;;
-    encryption.key)
-      value="${ENCRYPTION_KEY:-$(openssl rand -base64 32)}"
       ;;
   esac
   
@@ -98,7 +104,9 @@ for key in "${!SECRETS[@]}"; do
   echo "🔐 加密密钥: $key"
   
   if [ "$DRY_RUN" = true ]; then
-    echo "  (dry-run) 值: $value"
+    # 只打印键名与长度, 绝不打印值本身: dry-run 输出常被贴进 issue/日志,
+    # 明文回显等于把刚生成的凭据公开 (2026-12-13 核对确认旧行为)。
+    echo "  (dry-run) ${key}: ${#value} 字符 (值不回显)"
     continue
   fi
   

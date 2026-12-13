@@ -11,7 +11,10 @@
 #
 # 五级递进 (任一失败即整体失败, 并打印该级实测证据):
 #   S1 容器在跑          cloud-skywalking-oap State.Running=true
-#   S2 健康探活          容器 health=healthy, 或容器内 wget 12800/public/graph 返回 0
+#   S2 健康探活          容器 health=healthy, 或容器内 wget 12800/graphql 有响应
+#                        (2026-12-13 实测纠正: 旧探活路径 /public/graph 在
+#                        OAP 10.1.0 实测 404, 真实端点是 /graphql; compose
+#                        healthcheck 已同步改 —— 见 deploy/compose.yaml)
 #   S3 agent 真注入      ≥1 个业务容器内 SW_AGENT_ENABLED=true
 #                        **且**近 200 行日志出现 "[skywalking] agent enabled"
 #                        (只查 env 不够: entrypoint 在 jar 缺失时静默回落无 agent 启动)
@@ -76,8 +79,8 @@ check_s2_healthy() {
     green "PASS S2 healthy (容器 healthcheck)"; return 0
   fi
   # healthcheck 缺失/starting 时兜底: 容器内直探 GraphQL HTTP 端口
-  if probe "$RUNNER" exec "$OAP_CONTAINER" wget -q -O /dev/null "http://localhost:12800/public/graph"; then
-    green "PASS S2 healthy (容器内 wget 12800/public/graph; health 字段='$health')"; return 0
+  if probe "$RUNNER" exec "$OAP_CONTAINER" wget -q -O /dev/null "http://localhost:12800/graphql"; then
+    green "PASS S2 healthy (容器内 wget 12800/graphql; health 字段='$health')"; return 0
   fi
   fail_at "S2" "OAP 不健康: health='$health' 且容器内 wget 12800 失败"
 }

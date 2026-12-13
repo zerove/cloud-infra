@@ -445,8 +445,13 @@ services:
     #   判据用 12800(HTTP query 端口)而不是 11800: OAP 镜像里 curl 不可靠,
     #   而 12800 走 HTTP, wget 即可探活。探活失败重试 30 次 × 5s = 150s,
     #   覆盖 OAP 首次初始化(连 PostgreSQL 建表)的耗时。
+    #   端点用 /graphql 而非 /public/graph: 2026-12-13 本地隔离冒烟实测
+    #   /public/graph 返回 404 (OAP 10.1.0 无此路由), 真实查询端点是
+    #   /graphql (POST GraphQL); GET 无 body 时服务端返回校验类响应,
+    #   wget 以 HTTP 状态码判活即可。旧路径使 healthcheck 恒 unhealthy,
+    #   依赖 service_healthy 的容器会被拖住或误判。
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:12800/public/graph || exit 1"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:12800/graphql || exit 1"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -524,7 +529,9 @@ services:
       NO_PROXY: "*"
       SENTINEL_DASHBOARD_SERVER: ":8858"
       SENTINEL_DASHBOARD_AUTH_USERNAME: sentinel
-      SENTINEL_DASHBOARD_AUTH_PASSWORD: sentinel
+      # 强占位 :? —— 缺失即在 compose 解析期报错; 空占位指纹(minio/grafana
+      # 同组)由 up.sh 在留空时保持不展开本变量, 见 .env.example 注释。
+      SENTINEL_DASHBOARD_AUTH_PASSWORD: ${SENTINEL_DASHBOARD_PASSWORD:?SENTINEL_DASHBOARD_PASSWORD 必须在 .env 中设置}
     networks:
       - cloud-infra
     logging: *default-logging

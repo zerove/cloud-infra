@@ -318,6 +318,73 @@ ensure_env() {
   # 服务侧 InternalCallCrypto 对同一值也会直接拒绝启动 (fail-fast)。
   rotate_secret INTERNAL_CALL_SECRET "cloud-infra-internal-dev-secret"
 
+  # 基础设施口令: 与上面两把同一纪律 —— 留空 / 缺失 / 仍等于已下线的公开模板
+  # 弱值时现场生成强口令 (2026-12-13)。历史模板曾把这六把写成固定弱值
+  # (password/guest/minio-dev-secret-12345678), 若存量 .env 仍带着它们, 服务端
+  # 与客户端口令会同时是公开值; 与 AUTH_JWT_SECRET 同理, 只在"值不可用"时
+  # 轮换, 已自定义的强口令不会被每次启动冲掉。
+  # ⚠️ 既有数据卷 (pgdata/rabbitmqdata/minio-data) 里的服务端口令只在首次
+  #    初始化时写入 —— 轮换 .env 后须同步改服务端凭据 (见计划文档轮换清单),
+  #    否则客户端会带着新口令连不上旧口令的服务。本脚本只负责让**新环境**
+  #    不再带着公开弱值出生, 不替既有数据卷改口令。
+  rotate_secret POSTGRES_PASSWORD "password"
+  rotate_secret SPRING_DATASOURCE_PASSWORD "password"
+  rotate_secret RABBITMQ_DEFAULT_PASS "guest"
+  rotate_secret RABBITMQ_PASSWORD "guest"
+  rotate_secret MINIO_ROOT_PASSWORD "minio-dev-secret-12345678"
+  rotate_secret MINIO_SECRET_KEY "minio-dev-secret-12345678"
+
+  # 配对同步 (2026-12-13): 上面 rotate_secret 对配对的另一半可能已生成新值而
+  # 本半残留旧值 (或反之) —— 客户端与服务端口令不一致直接连不上。故每个
+  # 配对组做同值对账: 两半同值则不动; 不一致时以 key_a 为准对齐 key_b
+  # 并打印警告 (请核对服务端口令); 一半为空时把空半补上同值。
+  # 对账在 rotate_secret 之后执行是安全的, 因为弱值已先被换掉,
+  # 对齐只会把"已生成的新值"复制给另一半。
+  sync_pair() {
+    local _key_a="$1" _key_b="$2"
+    local _cur_a _cur_b _new
+    _cur_a="$(grep -E "^${_key_a}=" "$ENV_FILE" | tail -n1 | cut -d= -f2- || true)"
+    _cur_b="$(grep -E "^${_key_b}=" "$ENV_FILE" | tail -n1 | cut -d= -f2- || true)"
+    if [ "$_cur_a" = "$_cur_b" ] && [ -n "$_cur_a" ]; then
+      return 0  # 两半同值且非空: 无需对账
+    fi
+    if [ -z "$_cur_a" ] && [ -z "$_cur_b" ]; then
+      return 0  # 两半都空: 上方 rotate_secret 已各自生成, 走到此处说明文件刚被写过, 重新对账
+    fi
+    if [ -n "$_cur_a" ] && [ -n "$_cur_b" ]; then
+      # 两半都有值但不一致: 一半是 rotate_secret 刚生成的新值, 另一半是
+      # 旧值未被换 (不在弱值名单但与新值不同)。无法区分哪半为准 ——
+      # 以先轮换的 key_a 为准对齐 key_b, 并打印警告让维护者核对服务端。
+      echo "  ⚠ 配对口令不一致 (${_key_a} != ${_key_b}): 以 ${_key_a} 为准对齐 (请核对服务端口令)" >&2
+      sed -i "s|^${_key_b}=.*|${_key_b}=${_cur_a}|" "$ENV_FILE"
+      return 0
+    fi
+    # 一半为空: 把空的那半补上同值。
+    _new="${_cur_a:-$_cur_b}"
+    local _key _cur
+    for _key in "$_key_a" "$_key_b"; do
+      _cur="$(grep -E "^${_key}=" "$ENV_FILE" | tail -n1 | cut -d= -f2- || true)"
+      if [ -z "$_cur" ] && grep -qE "^${_key}=" "$ENV_FILE"; then
+        sed -i "s|^${_key}=.*|${_key}=${_new}|" "$ENV_FILE"
+      elif [ -z "$_cur" ]; then
+        printf '\n%s=%s\n' "$_key" "$_new" >> "$ENV_FILE"
+      fi
+    done
+    echo "  ✓ 已为 $ENV_FILE 同步轮换 ${_key_a} / ${_key_b}"
+  }
+  sync_pair POSTGRES_PASSWORD SPRING_DATASOURCE_PASSWORD
+  sync_pair RABBITMQ_DEFAULT_PASS RABBITMQ_PASSWORD
+  sync_pair MINIO_ROOT_PASSWORD MINIO_SECRET_KEY
+
+  # 控制台管理员口令: 留空 = 保持 Grafana/Sentinel 镜像默认口令 (本地开发
+  # 约定), 不自动随机化 —— 每次启动换口令会让运维忘了当前控制台密码;
+  # 但已填入模板弱值 (admin/sentinel) 时与上面同一纪律: 换成独立随机值,
+  # 使"本地默认口令"不再本身成为公开弱值。GRAFANA 侧 compose 用 :-admin
+  # 回落占位, 本脚本的轮换值会覆盖它; SENTINEL 侧 compose 为强占位 :?,
+  # 留空的存量 .env 若手工绕过本脚本 (直接 podman-compose), 解析期即报错。
+  rotate_secret GRAFANA_ADMIN_PASSWORD "admin"
+  rotate_secret SENTINEL_DASHBOARD_PASSWORD "sentinel"
+
   # 补齐 NACOS_AUTH_TOKEN: nacos 3.x 要求 Base64 令牌, 留空则容器 exit 255 重启循环。
   # 存量 .env 早于该键, 故即使文件已存在也要回填 (2026-10-17 E2E 实测踩到)。
   if ! grep -qE "^NACOS_AUTH_TOKEN=.+" "$ENV_FILE"; then
