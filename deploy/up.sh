@@ -839,7 +839,7 @@ fi
 # 等待 Prometheus 就绪
 echo "=== 8. 等待 Prometheus 就绪 ==="
 for i in $(seq 1 10); do
-    if curl -sf --max-time 10 http://localhost:9090/-/healthy > /dev/null 2>&1; then
+    if curl -sf --max-time 10 http://localhost:19090/-/healthy > /dev/null 2>&1; then
         echo "Prometheus 已就绪"
         break
     fi
@@ -862,12 +862,12 @@ done
 
 echo ""
 echo "=== 本地开发环境已就绪 ==="
-echo "  Nacos:      控制台 http://localhost:8080 (API: $NACOS_URL)"
+echo "  Nacos:      控制台 http://localhost:18080 (API: $NACOS_URL)"
 echo "  PostgreSQL: localhost:5432/cloud_infra"
 echo "  Redis:      localhost:6379"
 echo "  RabbitMQ:   localhost:15672 (管理界面)"
 echo "  ES:         http://localhost:9200"
-echo "  Prometheus: http://localhost:9090"
+echo "  Prometheus: http://localhost:19090"
 echo "  Alertmanager: http://localhost:9093"
 echo "  Grafana:    http://localhost:3000 (admin/admin)"
 echo "  Loki:       http://localhost:3100"
