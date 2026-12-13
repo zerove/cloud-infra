@@ -2,7 +2,7 @@
 
 > **当前状态**: v1.0.0 (2026-09-01, 已发布) 以来持续演进；commit 基线见 `git log -1`，不再在本文档头钉死
 > **栈版本**: JDK 25 / Spring Boot 4.1.0（根 `pom.xml` `<spring-boot.version>`）/ PostgreSQL 16 / Elasticsearch 9.0.3
-> **完成口径**: 完成 = 被业务使用（`AGENTS.md`）；M6/M7 共 12 项中 🟢 2 项（M6-01 多租户、M6-02 幂等 REJECT），余为 ⚪/⚠️/⛔
+> **完成口径**: 完成 = 被业务使用（`AGENTS.md`）；M6/M7 共 12 项中 🟢 3 项（M6-01 多租户、M6-02 幂等 REJECT、M7-01 SkyWalking，2026-12-13 五级探针远程 E2E 全过升格），余为 ⚪/⚠️/⛔
 > **git tag**: 最新发布 tag `v1.0.0`（2026-09-02）；`v1.0.1-rc1`（2026-09-30）为预发布，勿当生产基线（`git tag --sort=-creatordate` 为准）
 
 ## 📐 分层结构 (Layering)
