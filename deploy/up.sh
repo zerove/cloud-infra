@@ -461,7 +461,12 @@ if [ "$CHECK_ONLY" -ne 1 ]; then
   # ⚠️ 不能在 `if ! cmd; then rc=$?` 里取 rc —— `!` 使分支内 $? 恒为 0，
   # 会把真实失败伪装成成功退出（2026-11-11 E2E run 42974155608 实证）。
   set +e
-  podman-compose -f "$SCRIPT_DIR/compose.yaml" --env-file "$ENV_FILE" up -d
+  # ⚠️ 外层总超时（2026-12-13, run 49043390540）: podman-compose 对
+  #   service_healthy 依赖用 while True 无限重试（源码 check_dep_conditions）,
+  #   被依赖服务永远到不了 healthy 时整段 up 无限阻塞, 只能靠任务超时取消。
+  #   基础设施侧最慢者 ES 冷启约 180s, 600s 已留足余量; 124 = timeout 到期,
+  #   与真实错误退出码可区分（124 不是任何业务脚本的退出码）。
+  timeout 600 podman-compose -f "$SCRIPT_DIR/compose.yaml" --env-file "$ENV_FILE" up -d
   rc=$?
   set -e
   if [ "$rc" -ne 0 ]; then
@@ -599,7 +604,10 @@ if [ "$FULL" -eq 1 ] && [ "$CHECK_ONLY" -ne 1 ]; then
   # ⚠️ 保持 podman-compose + UP_ARGS/--profile full 在同一逻辑命令中:
   # deploy/tests/test_config_sync_order.py 静态识别"微服务启动点"依赖该模式。
   set +e
-  podman-compose -f "$SCRIPT_DIR/compose.yaml" --env-file "$ENV_FILE" \
+  # ⚠️ 同上: 外层总超时。微服务侧依赖链最长（system 223s 最坏启动 + 其后
+  #   file/notification/search 依次等）, 取 900s; 124 表示等待到期被截断,
+  #   下方容器存在性检查会把未创建项报出来, 不是无声通过。
+  timeout 900 podman-compose -f "$SCRIPT_DIR/compose.yaml" --env-file "$ENV_FILE" \
     ${COMPOSE_ARGS[@]+"${COMPOSE_ARGS[@]}"} "${UP_ARGS[@]}"
   UP_RC=$?
   set -e
@@ -618,7 +626,7 @@ if [ "$FULL" -eq 1 ] && [ "$CHECK_ONLY" -ne 1 ]; then
     if [ "$PROFILE_MODE" = "yes" ]; then
       echo "  尝试兜底: 显式启动 6 个微服务 (不依赖 --profile)..." >&2
       set +e
-      podman-compose -f "$SCRIPT_DIR/compose.yaml" --env-file "$ENV_FILE" up -d "${FULL_SERVICES[@]}"
+      timeout 900 podman-compose -f "$SCRIPT_DIR/compose.yaml" --env-file "$ENV_FILE" up -d "${FULL_SERVICES[@]}"
       FB_RC=$?
       set -e
       echo "  compose 返回码 [fallback-explicit]: $FB_RC" >&2
