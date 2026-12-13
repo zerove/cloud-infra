@@ -1365,6 +1365,22 @@ done
 [ "$ALL_OK" -eq 1 ] && ok "${#MICROSERVICES[@]} 容器 INTERNAL_CALL_SECRET=48"
 echo
 
+# 8. SkyWalking OAP 运行时冒烟 (L3) —— 与前置静态门禁 check_sw_oap_config 分工:
+#    静态门禁已在 [前置] 阻断; 本步补运行时五级 (容器健康/agent 真注入/段落盘/
+#    GraphQL 可读), 堵住 M7-01 "静态绿但运行时从未证实" 的口径缺口 (2026-12-13 审计)。
+#    退出码 2 = 探针不可信 (未判定) —— 按红处理但措辞区分, 不冒充被测对象失败的证据。
+echo "[8/8] SkyWalking OAP 运行时冒烟 ..."
+# 注意: 本脚本无 `set -e`, 冒烟失败靠 rc 分发到 ok/fail, 不可改管道判定退出码
+bash "$SCRIPT_DIR/deploy/tests/smoke_sw_oap_runtime.sh" 2>&1 | sed 's/^/  /'
+SW_SMOKE_RC=${PIPESTATUS[0]}
+case $SW_SMOKE_RC in
+  0) ok "SkyWalking OAP 运行时冒烟五级全过" ;;
+  1) fail "SkyWalking OAP 运行时冒烟失败 (见上五级证据)" ;;
+  2) fail "SkyWalking OAP 冒烟探针不可信 (未判定, rc=2)" ;;
+  *) fail "SkyWalking OAP 冒烟异常退出 rc=$SW_SMOKE_RC" ;;
+esac
+echo
+
 echo "=========================================="
 printf "  结果: %d PASS / %d FAIL\n" "$PASS" "$FAIL"
 echo "=========================================="
