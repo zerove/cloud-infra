@@ -230,7 +230,7 @@ git push  # ArgoCD 自动同步
 ## 监控与追踪
 
 - **Prometheus**: http://prometheus:9090 (ServiceMonitor 自动发现)
-- **SkyWalking（compose 默认）**: http://localhost:18080 (UI)；OTLP 入口 4317/4318 经
+- **SkyWalking（compose 默认）**: http://localhost:18083 (UI)；OTLP 入口 4317/4318 经
   `otel-collector` 转发，Jaeger 后端默认不启动，启用方式见第 3 节
 - **OTel Collector**: http://otel-collector:4317 (OpenTelemetry 协议)
 - **Grafana** (可选): 需额外部署

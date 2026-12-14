@@ -18,7 +18,7 @@ check() {
 check "Nacos API"        "http://localhost:8848/nacos/v3/client/cs/config?dataId=health&groupName=DEFAULT_GROUP&namespaceId=public"
 check "Nacos 控制台"     "http://localhost:18080"
 check "PostgreSQL"       "http://localhost:5432/"
-check "Redis"            "http://localhost:6379/"
+check "Redis"            "http://localhost:16379/"
 check "RabbitMQ 管理"    "http://localhost:15672"
 check "Elasticsearch"    "http://localhost:9200"
 check "Prometheus"       "http://localhost:19090/-/healthy"

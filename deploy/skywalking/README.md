@@ -91,13 +91,13 @@ SkyWalking 10.1.0 作为可选 APM 平台, 与现有 Prometheus + Jaeger + Grafa
                                       ↓
                               cloud-elasticsearch:9200
                                       ↑
-                              cloud-skywalking-ui:18080  (Web UI)
+                              cloud-skywalking-ui:18083  (Web UI)
 ```
 
 ## 容器部署 (compose 已配)
 
 - `cloud-skywalking-oap` (port 11800 gRPC + 12800 HTTP)
-- `cloud-skywalking-ui` (port 18080 Web UI)
+- `cloud-skywalking-ui` (port 18083 Web UI)
 
 ## 启用业务模块 APM (按需)
 
@@ -120,7 +120,7 @@ notification:
 
 ```bash
 ./deploy/up.sh --full
-# 访问 http://localhost:18080 (UI 需先解决启动 issue)
+# 访问 http://localhost:18083 (UI 需先解决启动 issue)
 # 看 service=notification-service, trace / 拓扑 / 慢方法
 ```
 

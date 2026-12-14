@@ -124,7 +124,9 @@ services:
     container_name: cloud-redis
     mem_limit: 256m
     ports:
-      - "6379:6379"
+      # 宿主侧 16379: 本机 valkey 系统服务常驻 6379 (容器内端口仍 6379,
+      # 服务间经 cloud-redis:6379 连接不受宿主映射影响)
+      - "16379:6379"
     # ⚠️ 清空代理变量(2026-10-06 实测): 宿主 http_proxy 会被 rootless podman
     #   注入容器, 而该端口无监听。redis 自身不用它, 但哨兵/集群模式下的
     #   节点互联代码路径可能读得到 —— 依赖"恰好没用"不构成配置正确。
@@ -507,7 +509,8 @@ services:
     container_name: cloud-skywalking-ui
     mem_limit: 512m
     ports:
-      - "18080:8080"   # SkyWalking UI
+      # 宿主侧 18083 避开 Nacos 控制台的 18080 (两服务同映 8080 会重复绑定)
+      - "18083:8080"   # SkyWalking UI
     environment:
       - SW_OAP_ADDRESS=cloud-skywalking-oap:12800
       - SW_SERVER_LISTEN_IP=0.0.0.0
