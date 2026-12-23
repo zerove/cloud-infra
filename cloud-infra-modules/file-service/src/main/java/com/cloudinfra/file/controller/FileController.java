@@ -281,9 +281,18 @@ public class FileController {
         } catch (IllegalArgumentException e) {
             log.warn("文件下载未认证: {}", e.getMessage());
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        } catch (BusinessException e) {
+            if (ErrorCode.NO_PERMISSION.getCode().equals(e.getCode())) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            }
+            if (ErrorCode.RESOURCE_NOT_FOUND.getCode().equals(e.getCode())) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+            }
+            log.error("文件下载失败: {}", e.getMessage());
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
         } catch (Exception e) {
             log.error("文件下载失败: {}", e.getMessage());
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
         }
     }
 
@@ -307,9 +316,18 @@ public class FileController {
                     .body(responseBody);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        } catch (BusinessException e) {
+            if (ErrorCode.NO_PERMISSION.getCode().equals(e.getCode())) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            }
+            if (ErrorCode.RESOURCE_NOT_FOUND.getCode().equals(e.getCode())) {
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
+            }
+            log.error("文件版本下载失败: {}", e.getMessage());
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
         } catch (Exception e) {
             log.error("文件版本下载失败: {}", e.getMessage());
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).build();
         }
     }
 

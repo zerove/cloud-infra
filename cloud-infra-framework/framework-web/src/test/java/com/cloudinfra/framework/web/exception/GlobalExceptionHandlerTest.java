@@ -82,6 +82,34 @@ class GlobalExceptionHandlerTest {
         assertThat(events(Level.WARN)).isEmpty();
     }
 
+    @Test
+    @DisplayName("ErrorCode 语义映射: RESOURCE_NOT_FOUND -> 404 (issue #75)")
+    void resourceNotFoundBusinessExceptionShouldMapTo404() {
+        com.cloudinfra.common.core.exception.BusinessException e =
+                new com.cloudinfra.common.core.exception.BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+
+        ResponseEntity<Result<?>> response = handler.handleBaseException(e);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(404);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getCode()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND.getCode());
+        assertThat(events(Level.ERROR)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("ErrorCode 语义映射: NO_PERMISSION -> 403")
+    void noPermissionBusinessExceptionShouldMapTo403() {
+        com.cloudinfra.common.core.exception.BusinessException e =
+                new com.cloudinfra.common.core.exception.BusinessException(ErrorCode.NO_PERMISSION);
+
+        ResponseEntity<Result<?>> response = handler.handleBaseException(e);
+
+        assertThat(response.getStatusCode().value()).isEqualTo(403);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getCode()).isEqualTo(ErrorCode.NO_PERMISSION.getCode());
+        assertThat(events(Level.ERROR)).isEmpty();
+    }
+
     private List<ILoggingEvent> events(Level level) {
         return appender.list.stream().filter(event -> event.getLevel() == level).toList();
     }

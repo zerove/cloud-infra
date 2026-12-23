@@ -12,11 +12,13 @@ public abstract class BaseException extends RuntimeException implements Serializ
     private static final long serialVersionUID = 1L;
     private final Integer code;
     private final String errorCode;
+    private final int suggestedHttpStatus;
 
     public BaseException(Integer code, String errorCode, String message) {
         super(message);
         this.code = code;
         this.errorCode = errorCode;
+        this.suggestedHttpStatus = 500;
     }
 
     /**
@@ -30,10 +32,14 @@ public abstract class BaseException extends RuntimeException implements Serializ
         super(message, cause);
         this.code = code;
         this.errorCode = errorCode;
+        this.suggestedHttpStatus = 500;
     }
 
     public BaseException(ErrorCode errorCode, String message) {
-        this(errorCode.getCode(), errorCode.name(), message);
+        super(message);
+        this.code = errorCode.getCode();
+        this.errorCode = errorCode.name();
+        this.suggestedHttpStatus = errorCode.getHttpStatus();
     }
 
     public BaseException(ErrorCode errorCode) {
@@ -46,9 +52,9 @@ public abstract class BaseException extends RuntimeException implements Serializ
 
     /**
      * 获取建议的 HTTP 状态码
-     * 默认返回 500
+     * 默认按构造来源推导；ErrorCode 构造时返回其语义状态码。
      */
     public int getSuggestedHttpStatus() {
-        return 500;
+        return suggestedHttpStatus;
     }
 }
