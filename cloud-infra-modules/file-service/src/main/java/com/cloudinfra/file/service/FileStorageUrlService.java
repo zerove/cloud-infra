@@ -2,7 +2,7 @@ package com.cloudinfra.file.service;
 
 import io.minio.GetPresignedObjectUrlArgs;
 import io.minio.MinioClient;
-import io.minio.http.Method;
+import io.minio.Http;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -30,15 +30,15 @@ public class FileStorageUrlService {
 
     /** 上传直传 PUT 预签名。 */
     public String presignPut(String objectKey, int expirySeconds) {
-        return presign(objectKey, Method.PUT, expirySeconds);
+        return presign(objectKey, Http.Method.PUT, expirySeconds);
     }
 
     /** 下载直传 GET 预签名。 */
     public String presignGet(String objectKey, int expirySeconds) {
-        return presign(objectKey, Method.GET, expirySeconds);
+        return presign(objectKey, Http.Method.GET, expirySeconds);
     }
 
-    private String presign(String objectKey, Method method, int expirySeconds) {
+    private String presign(String objectKey, Http.Method method, int expirySeconds) {
         try {
             return minioClient.getPresignedObjectUrl(
                     GetPresignedObjectUrlArgs.builder()
