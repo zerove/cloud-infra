@@ -37,7 +37,7 @@ public class MinioStorageStrategy implements StorageStrategy {
                 PutObjectArgs.builder()
                     .bucket(bucketName)
                     .object(objectName)
-                    .stream(inputStream, -1, 10485760) // 10MB part size
+                    .stream(inputStream, -1L, 10485760L) // 10MB part size
                     .build()
             );
         } catch (Exception e) {
